@@ -20,7 +20,8 @@ const EVENTS = [
   'installer:progress',
   'maintenance:progress',
   'modules:progress',
-  'notify:event'
+  'notify:event',
+  'tickets:status'
 ]
 
 contextBridge.exposeInMainWorld('api', {

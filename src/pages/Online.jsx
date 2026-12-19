@@ -6,6 +6,17 @@ import { className, raceName, mapName, formatPlaytime, formatDate, gmLevelName }
 import { useI18n } from '../i18n'
 import { ersteZeile } from '../lib/antwort'
 
+// Dauer einer Sitzung kompakt und sprachneutral (h/m/s)
+function dauerText (sek) {
+  const s = Math.max(0, Math.floor(Number(sek) || 0))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const r = s % 60
+  if (h) return `${h}h ${m}m`
+  if (m) return `${m}m ${r}s`
+  return `${r}s`
+}
+
 const QUICK = [
   { cmd: 'kick {name}', label: 'online.quickKick' },
   { cmd: 'ban character {name} 1w Cheating', label: 'online.quickBan' },
@@ -27,6 +38,10 @@ function Online () {
   const [pause, setPause] = useState(false)
   const [suche, setSuche] = useState('')
   const [klasse, setKlasse] = useState('alle')
+  // Letzte Sitzungen (aktive + beendete), vom Backend aufgezeichnet
+  const [sitzungen, setSitzungen] = useState(null)
+  const [sitzungenFehler, setSitzungenFehler] = useState(null)
+  const [sitzungenNeu, setSitzungenNeu] = useState(0)
 
   const load = async () => {
     try {
@@ -73,6 +88,29 @@ function Online () {
     const iv = setInterval(load, 4000)
     return () => clearInterval(iv)
   }, [pause])
+
+  useEffect(() => {
+    let aktiv = true
+    const sitzungenLaden = () => api.sitzungen.liste({ limit: 50 })
+      .then(r => {
+        if (!aktiv) return
+        if (r && r.ok) {
+          setSitzungen(r)
+          setSitzungenFehler(null)
+        } else {
+          setSitzungen(null)
+          setSitzungenFehler(String((r && (r.fehler || r.error)) || ''))
+        }
+      })
+      .catch(e => {
+        if (!aktiv) return
+        setSitzungen(null)
+        setSitzungenFehler(e && e.message ? e.message : '')
+      })
+    sitzungenLaden()
+    const iv = setInterval(sitzungenLaden, 60000)
+    return () => { aktiv = false; clearInterval(iv) }
+  }, [sitzungenNeu])
 
   const sendCommand = async (tpl, player) => {
     const cmd = tpl.replace('{name}', player.name)
@@ -204,6 +242,96 @@ function Online () {
           )}
         </div>
       </div>
+
+      <details className="card details-card">
+        <summary className="card-head">
+          <h3>{t('sitzungen.title')}</h3>
+        </summary>
+        <div className="card-body tight">
+          {sitzungenFehler !== null ? (
+            <div style={{ padding: 16 }}>
+              <div className="error-box" style={{ marginBottom: 8 }}>
+                {t('sitzungen.loadFailed')}{sitzungenFehler ? ` (${sitzungenFehler})` : ''}
+              </div>
+              <button
+                className="btn sm"
+                onClick={() => {
+                  setSitzungen(null)
+                  setSitzungenFehler(null)
+                  setSitzungenNeu(n => n + 1)
+                }}
+              >
+                {t('sitzungen.retry')}
+              </button>
+            </div>
+          ) : !sitzungen ? (
+            <div className="spinner" style={{ padding: 16 }}>{t('common.loading')}</div>
+          ) : (!sitzungen.aktiv?.length && !sitzungen.liste?.length) ? (
+            <div className="empty" style={{ padding: 16 }}>{t('sitzungen.empty')}</div>
+          ) : (
+            <>
+              {sitzungen.aktiv?.length ? (
+                <>
+                  <div className="muted" style={{ padding: '10px 12px 4px', fontSize: 11.5, fontWeight: 600 }}>
+                    {t('sitzungen.active')}
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{t('sitzungen.name')}</th>
+                          <th>{t('sitzungen.account')}</th>
+                          <th>{t('sitzungen.since')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sitzungen.aktiv.map((s, i) => (
+                          <tr key={`a-${s.guid || ''}-${i}`}>
+                            <td><strong>{s.name || '—'}</strong></td>
+                            <td>{s.account || '—'}</td>
+                            <td className="muted">{formatDate(s.seit)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : null}
+              {sitzungen.liste?.length ? (
+                <>
+                  <div className="muted" style={{ padding: '10px 12px 4px', fontSize: 11.5, fontWeight: 600 }}>
+                    {t('sitzungen.ended')}
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{t('sitzungen.name')}</th>
+                          <th>{t('sitzungen.account')}</th>
+                          <th>{t('sitzungen.start')}</th>
+                          <th>{t('sitzungen.end')}</th>
+                          <th>{t('sitzungen.duration')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sitzungen.liste.map((s, i) => (
+                          <tr key={`e-${s.guid || ''}-${i}`}>
+                            <td><strong>{s.name || '—'}</strong></td>
+                            <td>{s.account || '—'}</td>
+                            <td className="muted">{formatDate(s.seit)}</td>
+                            <td className="muted">{formatDate(s.ende)}</td>
+                            <td>{dauerText(s.dauerSek)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : null}
+            </>
+          )}
+        </div>
+      </details>
     </>
   )
 }

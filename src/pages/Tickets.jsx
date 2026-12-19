@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import api from '../lib/api'
 import { useStatus } from '../App'
 import { useI18n } from '../i18n'
@@ -23,8 +23,16 @@ function Tickets () {
   const [kommentar, setKommentar] = useState('')
   const [antwort, setAntwort] = useState('')
   const [zielGuid, setZielGuid] = useState('')
+  // Stabiler Verweis auf den aktuellen Lade-Callback + In-Flight-Schutz
+  const ladenRef = useRef(null)
+  const laedtRef = useRef(false)
+  const nachladenRef = useRef(false)
+  // Globaler Stand offener Tickets (aus tickets.status/Event), unabhaengig
+  // vom aktuellen Filter der Liste.
+  const globalOffenRef = useRef(null)
 
   const laden = async () => {
+    laedtRef.current = true
     setBusy(true)
     try {
       const r = await api.tickets.liste({ status, suche })
@@ -32,9 +40,16 @@ function Tickets () {
     } catch (e) {
       toast(e.message, 'err')
     } finally {
+      laedtRef.current = false
       setBusy(false)
+      if (nachladenRef.current) {
+        nachladenRef.current = false
+        if (ladenRef.current) ladenRef.current()
+      }
     }
   }
+
+  useEffect(() => { ladenRef.current = laden })
 
   const detailAktualisieren = async id => {
     try {
@@ -51,6 +66,39 @@ function Tickets () {
 
   useEffect(() => {
     api.tickets.gmCharaktere().then(r => setGm(r.liste || [])).catch(() => {})
+  }, [])
+
+  // Meldet das Backend neue/geschlossene Tickets, Liste nachladen. Der
+  // offene Detail-Dialog bleibt unangetastet. Verglichen wird der globale
+  // Ticketstand mit dem Event - nicht der gefilterte Listen-Zaehler.
+  useEffect(() => {
+    let aktiv = true
+    const uebernehmen = wert => {
+      const neu = Number(wert) || 0
+      if (globalOffenRef.current === null) {
+        globalOffenRef.current = neu
+        return
+      }
+      if (globalOffenRef.current === neu) return
+      globalOffenRef.current = neu
+      if (laedtRef.current) {
+        nachladenRef.current = true
+        return
+      }
+      if (ladenRef.current) ladenRef.current()
+    }
+    api.tickets.status()
+      .then(r => {
+        if (aktiv && globalOffenRef.current === null) globalOffenRef.current = Number(r && r.offen) || 0
+      })
+      .catch(() => {})
+    const ab = api.on('tickets:status', p => {
+      if (aktiv) uebernehmen(p && p.offen)
+    })
+    return () => {
+      aktiv = false
+      try { ab && ab() } catch (_) {}
+    }
   }, [])
 
   const oeffnen = ticket => {

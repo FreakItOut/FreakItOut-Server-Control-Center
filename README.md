@@ -59,11 +59,16 @@ always starts from the official repository.
 ### Players and support
 - Accounts: create, search, paginate, change password/GM level/email, lock/unlock, bulk actions
   with a mandatory backup before bulk deletion.
-- Characters: list, filter, detail view, inventory, mail, rename, teleport, talent reset, delete.
+- Characters: list, filter, detail view, inventory, mail, rename, teleport, talent reset, delete,
+  plus a read-only quest tab (`character_queststatus`) with localized titles, status filter/search,
+  real progress targets and timers.
 - Online players with zone and class filters, quick SOAP actions.
+- Player session log (sampled every 60 s while the panel runs, up to 500 sessions) with
+  active/ended state, online duration and character info; bots are excluded.
 - Guilds with roster, leader and guild bank; economy overview with gold, auctions and mail.
 - Bans with search, expiry cleanup and optional daily cleanup.
-- Support tickets from `gm_ticket`: comments, replies, assignment, close and reopen.
+- Support tickets from `gm_ticket`: comments, replies, assignment, close and reopen, with ticket
+  notifications and a sidebar badge for new ticket IDs (60 s watcher).
 - Account security overview: GM accounts, locked accounts, failed logins, shared IPs and inactivity.
 
 ### Data and configuration
@@ -71,7 +76,8 @@ always starts from the official repository.
   with row-count comparison, and an optional second backup target on another drive or NAS.
 - Read-only SQL console (`SELECT`, `SHOW`, `EXPLAIN`, `DESCRIBE`, `WITH`), CSV export and history.
 - Module configuration editor for `<configs>/modules/*.conf`, with change preview and versioned
-  backups.
+  backups, including a read-only comparison of a versioned configuration backup against the
+  current state (symlink-protected).
 - Rate presets for XP, loot, reputation and professions, plus direct config editing for
   `worldserver.conf` and `authserver.conf`.
 - Action log for panel operations, with filters and export.
@@ -81,6 +87,8 @@ always starts from the official repository.
 - Light/dark modern theme, command palette (`Ctrl+K`), favorites and collapsible sidebar.
 - Desktop notifications, notification center, optional Discord webhook and tray support.
 - Health check, disk-space overview, cleanup helpers and diagnostic exports.
+- Panel update check against the latest GitHub release (dashboard banner and settings card,
+  release notes, open-release link and manual check).
 
 ## Download
 
@@ -88,8 +96,9 @@ Download the latest portable EXE from
 [Releases](https://github.com/FreakItOut/FreakItOut-Server-Control-Center/releases/latest).
 
 - The app is **portable**: put the EXE in a writable folder and start it.
-- `config.json` is created next to the EXE and contains database and SOAP credentials in plain text.
-  It is restricted to the current Windows user, but you should still treat it as a secret.
+- `config.json` is created next to the EXE. Database/SOAP passwords and the webhook URL are stored
+  encrypted with Windows DPAPI (`safeStorage`, `dpapi:v1:`); exports omit secrets by default. The
+  file is restricted to the current Windows user, but you should still treat it as a secret.
 - The EXE is currently **not code-signed**. Windows SmartScreen may warn on first start.
 
 ## Requirements
@@ -125,12 +134,16 @@ npm run dist       # portable Windows EXE in release/
 npm run pruefe     # run all static checks and mocked integration tests
 ```
 
-The portable build ends up as `release/FreakItOut Server Control Center 1.0.2.exe`.
+The portable build ends up as `release/FreakItOut Server Control Center 1.1.0.exe`.
 
 ## Configuration and security
 
 - Database and SOAP credentials live in `config.json` next to the EXE. They are **not** part of this
   repository and must never be committed.
+- Passwords and the webhook URL are stored encrypted with Windows DPAPI (`safeStorage`,
+  `dpapi:v1:`) and are plain text only in memory; ciphertext is preserved if decryption fails.
+  DPAPI data is bound to the Windows user/computer. Configuration export omits secrets by default
+  (optional export with plain text, import checks included).
 - The app restricts `config.json` permissions to the current Windows user.
 - Use a dedicated MySQL user and a dedicated SOAP account; do not reuse passwords from other
   services.

@@ -27,7 +27,14 @@ export default {
       backupsRestore: 'Zurückspielen',
       backupOld: 'Letzte Einzel-Sicherung',
       restoreConfirm: 'Diese Stufe zurückspielen? Der jetzige Stand wird vorher gesichert.',
-      restored: 'Die Stufe wurde zurückgespielt.'
+      restored: 'Die Stufe wurde zurückgespielt.',
+      backupsCompare: 'Vergleichen',
+      compareTitle: 'Sicherung {name} gegen aktuellen Stand',
+      compareTime: 'Sicherung vom {zeit}',
+      compareHint: 'Vergleicht die Sicherung mit dem gespeicherten Stand der Datei – nicht mit ungespeicherten Änderungen im Editor. Es wird nichts wiederhergestellt.',
+      compareNone: 'Keine Unterschiede',
+      compareClose: 'Schließen',
+      compareFailed: 'Sicherung konnte nicht verglichen werden.'
     }
   },
   en: {
@@ -58,7 +65,14 @@ export default {
       backupsRestore: 'Restore',
       backupOld: 'Latest single backup',
       restoreConfirm: 'Restore this version? The current state is backed up first.',
-      restored: 'The version was restored.'
+      restored: 'The version was restored.',
+      backupsCompare: 'Compare',
+      compareTitle: 'Backup {name} versus current state',
+      compareTime: 'Backup from {zeit}',
+      compareHint: 'Compares the backup with the saved state of the file — not with unsaved changes in the editor. Nothing is restored.',
+      compareNone: 'No differences',
+      compareClose: 'Close',
+      compareFailed: 'Could not compare the backup.'
     }
   }
 }

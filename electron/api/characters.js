@@ -951,6 +951,180 @@ async function postfach (guid) {
   }
 }
 
+/*
+ * Schema-/Spaltenfehler (aeltere Welt-Schemata) duerfen auf die
+ * Basisspalten zurueckfallen; echte Abfragefehler werden einmalig
+ * protokolliert und als weltFehler gemeldet.
+ */
+let weltFehlerGemeldet = false
+function istSchemaFehler (e) {
+  const text = `${(e && e.code) || ''} ${(e && e.message) || String(e || '')}`
+  return /unknown column|no such column|bad field|spalte|column|doesn't exist|does not exist|unknown table|no such table|ER_BAD_FIELD_ERROR|ER_NO_SUCH_TABLE|ER_BAD_TABLE_ERROR|ER_PARSE_ERROR/i.test(text)
+}
+
+/*
+ * Quests im Charakter-Detail: Fortschritt aus character_queststatus, Titel
+ * und Stufen aus der Welt-Datenbank (quest_template), Titel in der
+ * gewuenschten Sprache aus quest_template_locale mit LogTitle als Rueckfall.
+ * Status bleibt numerisch wie im Core (1=abgabebereit, 3=in Bearbeitung,
+ * 5=fehlgeschlagen).
+ */
+async function quests ({ guid, sprache } = {}) {
+  const g = Number(guid)
+  if (!Number.isFinite(g) || g <= 0 || !Number.isInteger(g)) {
+    throw new Error('Keine gültige Charakter-GUID angegeben.')
+  }
+  if (await schema.tabelleFehlt('chars', 'character_queststatus')) {
+    return { ok: true, verfuegbar: false, liste: [], anzahl: 0 }
+  }
+  const rows = await db.query(
+    'chars',
+    `SELECT quest, status, timer,
+            mobcount1, mobcount2, mobcount3, mobcount4,
+            itemcount1, itemcount2, itemcount3, itemcount4, itemcount5, itemcount6,
+            playercount
+       FROM character_queststatus
+      WHERE guid = ?
+      LIMIT 1000`,
+    [g]
+  )
+  const liste = Array.isArray(rows) ? rows : []
+  const ids = [...new Set(liste.map(r => int(r.quest)).filter(q => q > 0))]
+  const info = new Map()
+  let weltFehler = false
+  const meldeWeltFehler = e => {
+    weltFehler = true
+    if (weltFehlerGemeldet) return
+    weltFehlerGemeldet = true
+    const text = e && e.message ? String(e.message) : String(e || '')
+    // Ohne Zugangsdaten/Secrets, gekuerzt - nur die Fehlerursache.
+    console.error('[quests] Welt-Datenbank-Abfrage fehlgeschlagen:', text.slice(0, 300))
+  }
+  if (ids.length) {
+    const weltDb = db.nameOf('world')
+    const locale = sprache === 'de' ? 'deDE' : 'enUS'
+    const blockGroesse = 500
+    for (let i = 0; i < ids.length; i += blockGroesse) {
+      const block = ids.slice(i, i + blockGroesse)
+      const platzhalter = block.map(() => '?').join(', ')
+      let tpl = []
+      try {
+        tpl = await db.query(
+          'world',
+          `SELECT ID, LogTitle, QuestLevel, MinLevel,
+                  RequiredNpcOrGoCount1, RequiredNpcOrGoCount2,
+                  RequiredNpcOrGoCount3, RequiredNpcOrGoCount4,
+                  RequiredItemCount1, RequiredItemCount2, RequiredItemCount3,
+                  RequiredItemCount4, RequiredItemCount5, RequiredItemCount6,
+                  RequiredPlayerKills
+             FROM \`${weltDb}\`.quest_template
+            WHERE ID IN (${platzhalter})`,
+          block
+        )
+      } catch (e) {
+        if (istSchemaFehler(e)) {
+          // Aeltere Welt-Schemata ohne Required-Spalten: Basisspalten holen.
+          try {
+            tpl = await db.query(
+              'world',
+              `SELECT ID, LogTitle, QuestLevel, MinLevel
+                 FROM \`${weltDb}\`.quest_template
+                WHERE ID IN (${platzhalter})`,
+              block
+            )
+          } catch (e2) {
+            meldeWeltFehler(e2)
+            tpl = []
+          }
+        } else {
+          meldeWeltFehler(e)
+        }
+      }
+      for (const t of tpl || []) {
+        info.set(int(t.ID), {
+          titel: t.LogTitle || '',
+          stufe: int(t.QuestLevel),
+          minStufe: int(t.MinLevel),
+          reqMobs: [
+            int(t.RequiredNpcOrGoCount1), int(t.RequiredNpcOrGoCount2),
+            int(t.RequiredNpcOrGoCount3), int(t.RequiredNpcOrGoCount4)
+          ],
+          reqItems: [
+            int(t.RequiredItemCount1), int(t.RequiredItemCount2),
+            int(t.RequiredItemCount3), int(t.RequiredItemCount4),
+            int(t.RequiredItemCount5), int(t.RequiredItemCount6)
+          ],
+          reqPlayerKills: int(t.RequiredPlayerKills)
+        })
+      }
+      try {
+        const loc = await db.query(
+          'world',
+          `SELECT ID, Title
+             FROM \`${weltDb}\`.quest_template_locale
+            WHERE locale = ? AND ID IN (${platzhalter})`,
+          [locale, ...block]
+        )
+        for (const l of loc || []) {
+          const eintrag = info.get(int(l.ID))
+          if (eintrag && l.Title) eintrag.titel = l.Title
+        }
+      } catch (e) {
+        // Fehlende Locale-Tabelle/Spalte: LogTitle bleibt stehen.
+        if (!istSchemaFehler(e)) meldeWeltFehler(e)
+      }
+    }
+  }
+  const ergebnis = liste.map(r => {
+    const q = int(r.quest)
+    const inf = info.get(q) || {
+      titel: '',
+      stufe: 0,
+      minStufe: 0,
+      reqMobs: [0, 0, 0, 0],
+      reqItems: [0, 0, 0, 0, 0, 0],
+      reqPlayerKills: 0
+    }
+    const mobs = [int(r.mobcount1), int(r.mobcount2), int(r.mobcount3), int(r.mobcount4)]
+    const items = [
+      int(r.itemcount1), int(r.itemcount2), int(r.itemcount3),
+      int(r.itemcount4), int(r.itemcount5), int(r.itemcount6)
+    ]
+    const reqMobs = Array.isArray(inf.reqMobs) ? inf.reqMobs : [0, 0, 0, 0]
+    const reqItems = Array.isArray(inf.reqItems) ? inf.reqItems : [0, 0, 0, 0, 0, 0]
+    const reqKills = int(inf.reqPlayerKills)
+    return {
+      quest: q,
+      titel: inf.titel,
+      stufe: inf.stufe,
+      minStufe: inf.minStufe,
+      status: int(r.status),
+      timer: int(r.timer),
+      mobs,
+      items,
+      spieler: int(r.playercount),
+      ziele: {
+        mobs: mobs
+          .map((aktuell, i) => ({ aktuell, benoetigt: int(reqMobs[i]) }))
+          .filter(z => z.benoetigt > 0),
+        items: items
+          .map((aktuell, i) => ({ aktuell, benoetigt: int(reqItems[i]) }))
+          .filter(z => z.benoetigt > 0),
+        spieler: reqKills > 0 ? { aktuell: int(r.playercount), benoetigt: reqKills } : null
+      }
+    }
+  }).sort((a, b) => b.stufe - a.stufe || String(a.titel).localeCompare(String(b.titel)))
+
+  const antwort = {
+    ok: true,
+    verfuegbar: true,
+    anzahl: ergebnis.length,
+    liste: ergebnis
+  }
+  if (weltFehler) antwort.weltFehler = true
+  return antwort
+}
+
 module.exports = {
   listCharacters,
   countCharacters,
@@ -964,7 +1138,8 @@ module.exports = {
   deletePreview,
   loeschplan,
   itemNamen,
-  postfach
+  postfach,
+  quests
 }
 
 /*

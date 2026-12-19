@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import api from '../lib/api'
 import { useStatus } from '../App'
 import { useI18n } from '../i18n'
+import { formatDate } from '../lib/constants'
 
 function ConfigEditor () {
   const { t } = useI18n()
@@ -14,6 +15,17 @@ function ConfigEditor () {
   const [dirty, setDirty] = useState(false)
   // Gespeicherte Konfiguration wirkt erst nach einem Server-Neustart
   const [neustartNoetig, setNeustartNoetig] = useState(false)
+  // Vergleich einer Sicherung mit dem gespeicherten Stand
+  const [vergleich, setVergleich] = useState(null)
+  const [vergleichPfad, setVergleichPfad] = useState('')
+  // Laufende Nummer: nur die Antwort der aktuellen Anfrage übernehmen
+  const vergleichAnfrage = useRef(0)
+
+  const vergleichSchliessen = () => {
+    vergleichAnfrage.current += 1
+    setVergleich(null)
+    setVergleichPfad('')
+  }
 
   const load = async f => {
     try {
@@ -36,7 +48,13 @@ function ConfigEditor () {
     setFile(f)
   }
 
-  useEffect(() => { load(file); loadSicherungen(file) }, [file])
+  useEffect(() => {
+    vergleichAnfrage.current += 1
+    setVergleich(null)
+    setVergleichPfad('')
+    load(file)
+    loadSicherungen(file)
+  }, [file])
 
   // "q" statt "t", damit der Suchbegriff nicht mit t() aus useI18n kollidiert
   const filtered = useMemo(() => {
@@ -99,6 +117,7 @@ function ConfigEditor () {
       // Conf-Änderungen liest der Server erst beim Start - ohne Hinweis
       // wundert man sich, dass die Änderung "nicht wirkt".
       setNeustartNoetig(true)
+      vergleichSchliessen()
       load(file)
       loadSicherungen(file)
     } catch (e) {
@@ -130,11 +149,37 @@ function ConfigEditor () {
     try {
       await api.config.sicherungZurueckspielen({ file, pfad: eintrag.pfad })
       toast(t('configEditor.restored'), 'ok')
+      vergleichSchliessen()
       load(file)
       loadSicherungen(file)
     } catch (e) {
       toast(e.message, 'err')
     }
+  }
+
+  // Nur anzeigen: vergleicht die Sicherung mit dem gespeicherten Stand,
+  // stellt nichts wieder her.
+  const vergleicheSicherung = async eintrag => {
+    const anfrage = ++vergleichAnfrage.current
+    setVergleich(null)
+    setVergleichPfad(eintrag.pfad)
+    try {
+      const r = await api.config.sicherungVergleichen({ file, pfad: eintrag.pfad })
+      if (anfrage !== vergleichAnfrage.current) return
+      if (r && r.ok) setVergleich(r)
+      else toast((r && r.error) || t('configEditor.compareFailed'), 'err')
+    } catch (e) {
+      if (anfrage !== vergleichAnfrage.current) return
+      toast(e.message, 'err')
+    } finally {
+      if (anfrage === vergleichAnfrage.current) setVergleichPfad('')
+    }
+  }
+
+  const zeitText = wert => {
+    if (!wert) return '—'
+    if (typeof wert === 'number') return formatDate(wert < 1e11 ? wert * 1000 : wert)
+    return formatDate(wert)
   }
 
   return (
@@ -263,6 +308,51 @@ function ConfigEditor () {
            * Rueckweg fuer "hab ich eben kaputtgemacht". Darueber hinaus
            * liegen versionierte Staende, jede mit eigenem Zeitstempel.
            */}
+          {vergleich ? (
+            <div className="card" style={{ marginTop: 10 }}>
+              <div className="card-head">
+                <h3>{t('configEditor.compareTitle', { name: vergleich.name || '?' })}</h3>
+                <div className="inline">
+                  {vergleich.zeit ? (
+                    <span className="muted" style={{ fontSize: 11.5 }}>
+                      {t('configEditor.compareTime', { zeit: zeitText(vergleich.zeit) })}
+                    </span>
+                  ) : null}
+                  <button className="btn sm" onClick={vergleichSchliessen}>
+                    {t('configEditor.compareClose')}
+                  </button>
+                </div>
+              </div>
+              <div className="card-body">
+                <div className="hint" style={{ marginBottom: 8 }}>{t('configEditor.compareHint')}</div>
+                {(() => {
+                  const entfernt = Array.isArray(vergleich.entfernt) ? vergleich.entfernt : []
+                  const hinzugefuegt = Array.isArray(vergleich.hinzugefuegt) ? vergleich.hinzugefuegt : []
+                  if (!entfernt.length && !hinzugefuegt.length) {
+                    return <div className="empty">{t('configEditor.compareNone')}</div>
+                  }
+                  return (
+                    <div className="editor-diff" style={{ marginBottom: 0 }}>
+                      <div className="editor-diff-body">
+                        {entfernt.slice(0, 200).map((zeile, i) => (
+                          <div key={'v' + i} className="diff-zeile minus">− {zeile}</div>
+                        ))}
+                        {hinzugefuegt.slice(0, 200).map((zeile, i) => (
+                          <div key={'h' + i} className="diff-zeile plus">+ {zeile}</div>
+                        ))}
+                        {entfernt.length > 200 || hinzugefuegt.length > 200 ? (
+                          <div className="muted">
+                            {t('configEditor.diffMore', { n: Math.max(entfernt.length, hinzugefuegt.length) })}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  )
+                })()}
+              </div>
+            </div>
+          ) : null}
+
           {sicherungen && (sicherungen.liste.length || sicherungen.alt) ? (
             <div className="card" style={{ marginTop: 10 }}>
               <div className="card-head">
@@ -284,6 +374,14 @@ function ConfigEditor () {
                             <td className="mono" style={{ fontSize: 12 }}>{s.name.replace(/\.[^.]+$/, '')}</td>
                             <td className="num muted">{Math.round(s.groesse / 1024)} KB</td>
                             <td className="right">
+                              <button
+                                className="btn sm"
+                                style={{ marginRight: 6 }}
+                                disabled={vergleichPfad === s.pfad}
+                                onClick={() => vergleicheSicherung(s)}
+                              >
+                                {t('configEditor.backupsCompare')}
+                              </button>
                               <button className="btn sm" onClick={() => stufeZurueckspielen(s)}>
                                 {t('configEditor.backupsRestore')}
                               </button>

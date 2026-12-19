@@ -61,12 +61,16 @@ frische geführte Installation startet immer aus dem offiziellen Repository.
 - Konten: anlegen, suchen, blättern, Passwort/GM-Stufe/E-Mail ändern, sperren/entsperren,
   Sammelaktionen mit Pflicht-Sicherung vor dem Sammel-Löschen.
 - Charaktere: Liste, Filter, Detailansicht, Inventar, Postfach, Umbenennen, Teleport,
-  Talent-Reset, Löschen.
+  Talent-Reset, Löschen, plus schreibgeschützter Quest-Reiter (`character_queststatus`) mit
+  lokalisierten Titeln, Statusfilter/Suche, echten Fortschrittszielen und Timern.
 - Online-Spieler mit Zonen- und Klassenfilter, Schnellaktionen über SOAP.
+- Spieler-Sitzungsprotokoll (Sampling alle 60 s, solange das Panel läuft, bis 500 Sitzungen) mit
+  aktiv/beendet, Online-Dauer und Charakter-Info; Bots ausgeschlossen.
 - Gilden mit Mitgliederliste, Leiter und Gildenbank; Wirtschaftsübersicht mit Gold, Auktionen und
   Post.
 - Bans mit Suche, Ablauf-Bereinigung und optionalem täglichem Aufräumen.
-- Support-Tickets aus `gm_ticket`: Kommentare, Antworten, Zuweisung, Abschließen und Wiederöffnen.
+- Support-Tickets aus `gm_ticket`: Kommentare, Antworten, Zuweisung, Abschließen und Wiederöffnen,
+  mit Ticket-Benachrichtigungen und Sidebar-Badge für neue Ticket-IDs (60-s-Wächter).
 - Kontosicherheit: GM-Konten, gesperrte Konten, Fehlanmeldungen, geteilte IPs und Inaktivität.
 
 ### Daten und Konfiguration
@@ -76,7 +80,8 @@ frische geführte Installation startet immer aus dem offiziellen Repository.
 - Datenbank-Konsole nur lesend (`SELECT`, `SHOW`, `EXPLAIN`, `DESCRIBE`, `WITH`), CSV-Export und
   Verlauf.
 - Modul-Konfiguration für `<configs>/modules/*.conf` mit Änderungsvorschau und versionierten
-  Sicherungen.
+  Sicherungen, inklusive schreibgeschütztem Vergleich einer versionierten
+  Konfigurations-Sicherung mit dem aktuellen Stand (symlink-geschützt).
 - Raten-Vorlagen für Erfahrung, Beute, Ruf und Berufe sowie direkter Editor für
   `worldserver.conf` und `authserver.conf`.
 - Aktionsprotokoll für Panel-Aktionen mit Filtern und Export.
@@ -86,6 +91,8 @@ frische geführte Installation startet immer aus dem offiziellen Repository.
 - Modernes Hell-/Dunkel-Theme, Befehlspalette (`Strg+K`), Favoriten und einklappbare Seitenleiste.
 - Desktop-Benachrichtigungen, Meldungszentrale, optionaler Discord-Webhook und Tray-Unterstützung.
 - Gesundheitscheck, Plattenplatz-Aufstellung, Aufräumhilfen und Diagnose-Export.
+- Panel-Update-Prüfung gegen das neueste GitHub-Release (Dashboard-Banner und Einstellungen-Karte,
+  Release-Notizen, „Release öffnen“ und manueller Check).
 
 ## Download
 
@@ -93,8 +100,10 @@ Die neueste portable EXE gibt es unter
 [Releases](https://github.com/FreakItOut/FreakItOut-Server-Control-Center/releases/latest).
 
 - Die App ist **portable**: EXE in einen beschreibbaren Ordner legen und starten.
-- `config.json` entsteht neben der EXE und enthält Datenbank- und SOAP-Zugangsdaten im Klartext.
-  Die Datei wird auf den aktuellen Windows-Benutzer beschränkt, bleibt aber ein Geheimnis.
+- `config.json` entsteht neben der EXE. Datenbank-/SOAP-Passwörter und die Webhook-URL werden mit
+  Windows DPAPI (`safeStorage`, `dpapi:v1:`) verschlüsselt gespeichert; Exporte lassen Geheimnisse
+  standardmäßig weg. Die Datei wird auf den aktuellen Windows-Benutzer beschränkt, bleibt aber ein
+  Geheimnis.
 - Die EXE ist derzeit **nicht signiert**. Windows SmartScreen kann beim ersten Start warnen.
 
 ## Voraussetzungen
@@ -132,12 +141,17 @@ npm run pruefe     # alle statischen Prüfungen und gemockten Integrationstests
 ```
 
 Das portable Paket liegt danach als
-`release/FreakItOut Server Control Center 1.0.2.exe` vor.
+`release/FreakItOut Server Control Center 1.1.0.exe` vor.
 
 ## Konfiguration und Sicherheit
 
 - Datenbank- und SOAP-Zugangsdaten stehen in `config.json` neben der EXE. Sie sind **nicht** Teil
   dieses Repositories und dürfen niemals eingecheckt werden.
+- Passwörter und Webhook-URL werden mit Windows DPAPI (`safeStorage`, `dpapi:v1:`) verschlüsselt
+  gespeichert und sind nur im Speicher Klartext; Ciphertext bleibt bei einem
+  Entschlüsselungsfehler erhalten. DPAPI-Daten sind an Windows-Benutzer/PC gebunden.
+  Konfigurations-Export lässt Geheimnisse standardmäßig weg (optional mit Klartext, mit
+  Import-Prüfung).
 - Die App beschränkt die Rechte der `config.json` auf den aktuellen Windows-Benutzer.
 - Ein eigenes MySQL-Konto und einen eigenen SOAP-Zugang verwenden; keine Passwörter anderer Dienste
   wiederverwenden.

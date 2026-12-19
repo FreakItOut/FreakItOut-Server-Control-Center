@@ -4,6 +4,7 @@ import { useStatus } from '../App'
 import { useI18n } from '../i18n'
 import { className, raceName, formatPlaytime, formatNumber } from '../lib/constants'
 import DiagnoseCard from '../components/DiagnoseCard'
+import PanelUpdateCard from '../components/PanelUpdateCard'
 
 function Dashboard () {
   const { status, dbOk, toast } = useStatus()
@@ -603,6 +604,9 @@ function Dashboard () {
           </div>
         </div>
       ) : null}
+
+      {/* Panel-Update nur kompakt einblenden, wenn wirklich eines bereitliegt */}
+      <PanelUpdateCard compact />
 
       <div className="grid cols-4">
         <div className="stat">

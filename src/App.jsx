@@ -120,6 +120,8 @@ function App () {
   const [status, setStatus] = useState({ world: { running: false }, auth: { running: false } })
   const [dbOk, setDbOk] = useState(null)
   const [counts, setCounts] = useState(null)
+  // Offene Support-Tickets für das Badge in der Seitenleiste
+  const [ticketCount, setTicketCount] = useState(0)
   const [toasts, setToasts] = useState([])
   const [clock, setClock] = useState(clockString())
   // Filter fuer die gewachsene Navigation: 16 Seiten sind sonst viel Liste.
@@ -319,6 +321,21 @@ function App () {
     return () => { try { ab && ab() } catch (_) {} }
   }, [])
 
+  // Ticket-Badge aktuell halten: einmal holen, danach über das Backend-Event
+  useEffect(() => {
+    let aktiv = true
+    api.tickets.status()
+      .then(r => { if (aktiv) setTicketCount(Number(r && r.offen) || 0) })
+      .catch(() => {})
+    const ab = api.on('tickets:status', p => {
+      setTicketCount(Number(p && p.offen) || 0)
+    })
+    return () => {
+      aktiv = false
+      try { ab && ab() } catch (_) {}
+    }
+  }, [])
+
   const ungelesen = meldungen.filter(m => !m.gelesen).length
   const sichtbareMeldungen = notifyFilter === 'ungelesen' ? meldungen.filter(m => !m.gelesen) : meldungen
   const meldungsZiel = m => {
@@ -350,6 +367,15 @@ function App () {
     >
       <span className="nb-icon">{item.icon}</span>
       <span>{navLabels[item.key]}</span>
+      {item.key === 'tickets' && ticketCount > 0 ? (
+        <span
+          className="nav-badge"
+          title={t('tickets.openCount', { n: ticketCount })}
+          aria-label={t('tickets.openCount', { n: ticketCount })}
+        >
+          {ticketCount > 99 ? '99+' : ticketCount}
+        </span>
+      ) : null}
       {item.to === '/online' && counts?.online ? (
         <span className="nb-badge">{counts.online}</span>
       ) : null}

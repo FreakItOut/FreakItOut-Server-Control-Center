@@ -209,4 +209,143 @@ async function oeffnen ({ id }) {
   return { ok: true }
 }
 
-module.exports = { liste, gmCharaktere, antworten, kommentar, zuweisen, schliessen, oeffnen }
+/* ------------------------------------------- Benachrichtigungen + Zaehler */
+
+let store = null
+let win = null
+let startTimer = null
+let timer = null
+let initialisiert = false
+let laufend = null
+
+const GESEHEN_MAX = 2000
+const ERSTER_LAUF_MS = 3000
+const INTERVALL_MS = 60 * 1000
+
+function sendeStatus (offen) {
+  try {
+    if (win && !win.isDestroyed() && win.webContents) {
+      win.webContents.send('tickets:status', { offen: Number(offen) || 0 })
+    }
+  } catch (_) {}
+}
+
+function init (storeRef, windowRef) {
+  store = storeRef
+  win = windowRef
+  if (initialisiert) return
+  initialisiert = true
+  startTimer = setTimeout(() => { pruefe().catch(() => {}) }, ERSTER_LAUF_MS)
+  if (startTimer.unref) startTimer.unref()
+  timer = setInterval(() => { pruefe().catch(() => {}) }, INTERVALL_MS)
+  if (timer.unref) timer.unref()
+}
+
+async function laufEinmal () {
+  try {
+    let anzahlRows
+    let idRows
+    try {
+      // Offene Anzahl exakt ueber COUNT - das frueherere LIMIT 100 auf den
+      // Zeilen verfaelschte Zaehler und Seen-Liste.
+      anzahlRows = await db.query('chars', 'SELECT COUNT(*) AS n FROM gm_ticket WHERE completed = 0')
+      idRows = await db.query(
+        'chars',
+        'SELECT id FROM gm_ticket WHERE completed = 0 ORDER BY id DESC LIMIT 2000'
+      )
+    } catch (_) {
+      // Datenbank aus / nicht erreichbar: Zustand unveraendert lassen.
+      return { ok: false }
+    }
+    const offen = int(
+      Array.isArray(anzahlRows) && anzahlRows[0]
+        ? (anzahlRows[0].n !== undefined ? anzahlRows[0].n : anzahlRows[0].count)
+        : 0
+    )
+    const ids = (Array.isArray(idRows) ? idRows : []).map(r => int(r.id)).filter(Boolean)
+    if (!store) {
+      try { store = require('../store') } catch (_) { return { ok: false } }
+    }
+    const cfg = store.read() || {}
+    const altListe = Array.isArray(cfg.ticketsSeen) ? cfg.ticketsSeen.map(int) : null
+    const erstLauf = altListe === null
+    const gesehen = new Set(altListe || [])
+    const altOffen = Number(cfg.ticketsOffen) || 0
+    const neueIds = erstLauf ? [] : ids.filter(id => !gesehen.has(id))
+
+    if (erstLauf) {
+      // Erster erfolgreicher Lauf: Bestand nur merken, nichts melden.
+      const startSeen = [...new Set(ids)].sort((a, b) => b - a).slice(0, GESEHEN_MAX)
+      store.write({ ticketsSeen: startSeen, ticketsOffen: offen })
+      sendeStatus(offen)
+      return { ok: true, offen, neu: 0 }
+    }
+
+    if (neueIds.length) {
+      const ersteIds = neueIds.slice(0, 3)
+      let detailRows
+      try {
+        const platzhalter = ersteIds.map(() => '?').join(', ')
+        detailRows = await db.query(
+          'chars',
+          `SELECT id, name, description FROM gm_ticket WHERE id IN (${platzhalter}) AND completed = 0`,
+          ersteIds
+        )
+      } catch (_) {
+        return { ok: false }
+      }
+      const details = new Map(
+        (Array.isArray(detailRows) ? detailRows : []).map(r => [int(r.id), r])
+      )
+      try {
+        const notify = require('./notify')
+        if (notify && typeof notify.melde === 'function') {
+          for (const id of ersteIds) {
+            const r = details.get(id) || {}
+            const name = String(r.name || 'Unbekannt')
+            const beschreibung = String(r.description || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+            notify.melde('Neues Support-Ticket', `#${id} von ${name}: ${beschreibung}`)
+          }
+          if (neueIds.length > 3) {
+            notify.melde(
+              'Weitere Support-Tickets',
+              `${neueIds.length - 3} weitere neue Support-Tickets liegen vor (insgesamt ${neueIds.length} neu).`
+            )
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Rollierende Liste: IDs bleiben auch nach dem Schliessen gespeichert.
+    const zusammen = [...new Set([...ids, ...(altListe || [])])]
+      .sort((a, b) => b - a)
+      .slice(0, GESEHEN_MAX)
+    const geaendert = offen !== altOffen || JSON.stringify(zusammen) !== JSON.stringify(altListe || [])
+    if (geaendert) store.write({ ticketsSeen: zusammen, ticketsOffen: offen })
+    if (offen !== altOffen) sendeStatus(offen)
+    return { ok: true, offen, neu: neueIds.length }
+  } catch (_) {
+    return { ok: false }
+  }
+}
+
+// Guard gegen Parallelaufrufe (Timer + Routenabfrage gleichzeitig).
+function pruefe () {
+  if (laufend) return laufend
+  laufend = laufEinmal().finally(() => { laufend = null })
+  return laufend
+}
+
+async function status () {
+  if (!store) {
+    try { store = require('../store') } catch (_) {}
+  }
+  await pruefe().catch(() => {})
+  let offen = 0
+  try {
+    if (store) offen = Number(store.read().ticketsOffen) || 0
+  } catch (_) {}
+  return { ok: true, offen }
+}
+
+module.exports = { liste, gmCharaktere, antworten, kommentar, zuweisen, schliessen, oeffnen, init, status }

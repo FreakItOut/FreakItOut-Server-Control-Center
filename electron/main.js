@@ -288,6 +288,13 @@ if (!hatEinzelsperre) {
       console.log(`[start] uebernommen aus ${wo.uebernommen}`)
       console.log('[start] Die alte Datei bleibt liegen und kann geloescht werden.')
     }
+    // Klartext-Geheimnisse der bestehenden Konfiguration einmalig
+    // verschluesseln (DPAPI ueber Electron safeStorage).
+    try { store.migrateSecrets() } catch (_) {}
+    // Sitzungsprotokoll erst NACH initAuto/migrateSecrets starten - init()
+    // liest den Store sofort (offene Sitzungen abschliessen) und wuerde
+    // sonst den falschen Pfad cachen.
+    require('./api/sitzungen').init(store)
     // Auch hier initialisieren: normalerweise passiert das beim Laden von
     // api/index.js, aber der Zeitplan unten fragt die Datenbank ab, bevor
     // diese Datei ueberhaupt geladen wurde.
@@ -312,6 +319,8 @@ if (!hatEinzelsperre) {
     require('./api/profile').init(store, mainWindow)
     // Desktop-Benachrichtigungen (Update fertig, Crash, Backup)
     require('./api/notify').init(store, mainWindow)
+    // Neue Support-Tickets beobachten und den offenen Zaehler melden
+    require('./api/tickets').init(store, mainWindow)
 
     // Tray + Windows-Autostart anwenden
     trayErzeugen()

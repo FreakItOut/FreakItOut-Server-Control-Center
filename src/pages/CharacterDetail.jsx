@@ -205,9 +205,11 @@ function CharacterDetail () {
         <div className={`tab${tab === 'give' ? ' active' : ''}`} onClick={() => setTab('give')}>{t('characterDetail.tabGive')}</div>
         <div className={`tab${tab === 'spells' ? ' active' : ''}`} onClick={() => setTab('spells')}>{t('characterDetail.tabSpells')}</div>
         <div className={`tab${tab === 'mail' ? ' active' : ''}`} onClick={() => setTab('mail')}>{t('characterDetail.tabMail')}</div>
+        <div className={`tab${tab === 'quests' ? ' active' : ''}`} onClick={() => setTab('quests')}>{t('quests.tab')}</div>
       </div>
 
       {tab === 'info' ? (
+        <>
         <div className="grid cols-2">
           <div className="card">
             <div className="card-head"><h3>{t('characterDetail.dataHead')}</h3></div>
@@ -251,6 +253,8 @@ function CharacterDetail () {
             </div>
           </div>
         </div>
+        <SitzungenKarte guid={guid} />
+        </>
       ) : null}
 
       {teleOffen ? (
@@ -509,6 +513,8 @@ function CharacterDetail () {
         </div>
       ) : null}
 
+      {tab === 'quests' ? <QuestsTab guid={guid} /> : null}
+
       {editing ? (
         <EditModal
           c={c}
@@ -518,6 +524,293 @@ function CharacterDetail () {
         />
       ) : null}
     </>
+  )
+}
+
+/* ================================================================== */
+/* Letzte Sitzungen des Charakters (nur Info-Tab)                     */
+/* ================================================================== */
+
+function dauerText (sek) {
+  const s = Math.max(0, Math.floor(Number(sek) || 0))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const r = s % 60
+  if (h) return `${h}h ${m}m`
+  if (m) return `${m}m ${r}s`
+  return `${r}s`
+}
+
+function SitzungenKarte ({ guid }) {
+  const { t } = useI18n()
+  const [daten, setDaten] = useState(null)
+  const [fehler, setFehler] = useState(null)
+  const [neu, setNeu] = useState(0)
+
+  useEffect(() => {
+    let aktiv = true
+    setDaten(null)
+    setFehler(null)
+    api.sitzungen.liste({ guid: Number(guid), limit: 10 })
+      .then(r => {
+        if (!aktiv) return
+        if (r && r.ok) {
+          setDaten(r)
+          setFehler(null)
+        } else {
+          setDaten(null)
+          setFehler(String((r && (r.fehler || r.error)) || ''))
+        }
+      })
+      .catch(e => {
+        if (!aktiv) return
+        setDaten(null)
+        setFehler(e && e.message ? e.message : '')
+      })
+    return () => { aktiv = false }
+  }, [guid, neu])
+
+  const aktive = (daten && daten.aktiv) || []
+  const beendete = (daten && daten.liste) || []
+
+  return (
+    <div className="card">
+      <div className="card-head"><h3>{t('sitzungen.title')}</h3></div>
+      <div className="card-body tight">
+        {fehler !== null ? (
+          <div style={{ padding: 16 }}>
+            <div className="error-box" style={{ marginBottom: 8 }}>
+              {t('sitzungen.loadFailed')}{fehler ? ` (${fehler})` : ''}
+            </div>
+            <button className="btn sm" onClick={() => setNeu(n => n + 1)}>{t('sitzungen.retry')}</button>
+          </div>
+        ) : !daten ? (
+          <div className="spinner" style={{ padding: 16 }}>{t('common.loading')}</div>
+        ) : !aktive.length && !beendete.length ? (
+          <div className="empty" style={{ padding: 16 }}>{t('sitzungen.empty')}</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t('sitzungen.start')}</th>
+                  <th>{t('sitzungen.end')}</th>
+                  <th>{t('sitzungen.duration')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {aktive.map((s, i) => (
+                  <tr key={`a-${s.guid || ''}-${i}`}>
+                    <td className="muted">{formatDate(s.seit)}</td>
+                    <td><span className="pill online">{t('sitzungen.active')}</span></td>
+                    <td>{dauerText(s.dauerSek)}</td>
+                  </tr>
+                ))}
+                {beendete.map((s, i) => (
+                  <tr key={`e-${s.guid || ''}-${i}`}>
+                    <td className="muted">{formatDate(s.seit)}</td>
+                    <td className="muted">{formatDate(s.ende)}</td>
+                    <td>{dauerText(s.dauerSek)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ================================================================== */
+/* Quests des Charakters                                              */
+/* ================================================================== */
+
+// Fortschritt aus dem strukturierten Backend-Feld `ziele`. Eintraege mit
+// benoetigt <= 0 werden ignoriert; leere Arrays ergeben keinen Fortschritt.
+function zielPaare (liste) {
+  if (!Array.isArray(liste)) return []
+  return liste
+    .filter(z => z && Number(z.benoetigt) > 0)
+    .map(z => `${Math.max(0, Number(z.aktuell) || 0)}/${Number(z.benoetigt)}`)
+}
+
+// Alt-Fallback ohne `ziele`: nur Summen der alten Zaehler-Arrays, keine
+// erfundenen Paare.
+function altZaehler (arr) {
+  const zahlen = (Array.isArray(arr) ? arr : []).map(n => Math.max(0, Number(n) || 0))
+  const summe = zahlen.reduce((a, n) => a + n, 0)
+  return summe > 0 ? String(summe) : null
+}
+
+function fortschrittTeile (quest, t) {
+  const teile = []
+  const ziele = quest && quest.ziele && typeof quest.ziele === 'object' ? quest.ziele : null
+  if (ziele) {
+    const mobs = zielPaare(ziele.mobs)
+    const items = zielPaare(ziele.items)
+    const spieler = ziele.spieler && Number(ziele.spieler.benoetigt) > 0
+      ? `${Math.max(0, Number(ziele.spieler.aktuell) || 0)}/${Number(ziele.spieler.benoetigt)}`
+      : null
+    if (mobs.length) teile.push(t('quests.progressMobs', { wert: mobs.join(', ') }))
+    if (items.length) teile.push(t('quests.progressItems', { wert: items.join(', ') }))
+    if (spieler) teile.push(t('quests.progressPlayer', { wert: spieler }))
+    return teile
+  }
+  const mobs = altZaehler(quest && quest.mobs)
+  const items = altZaehler(quest && quest.items)
+  if (mobs) teile.push(t('quests.progressMobs', { wert: mobs }))
+  if (items) teile.push(t('quests.progressItems', { wert: items }))
+  return teile
+}
+
+function timerText (timer) {
+  const s = Math.max(0, Math.floor(Number(timer) || 0))
+  if (s <= 0) return ''
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const r = s % 60
+  if (h) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+  return `${m}:${String(r).padStart(2, '0')}`
+}
+
+function QuestsTab ({ guid }) {
+  const { t, lang } = useI18n()
+  const [daten, setDaten] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [fehler, setFehler] = useState(null)
+  const [neu, setNeu] = useState(0)
+  const [filter, setFilter] = useState('alle')
+  const [suche, setSuche] = useState('')
+
+  useEffect(() => {
+    let aktiv = true
+    setBusy(true)
+    setDaten(null)
+    setFehler(null)
+    api.characters.quests({ guid: Number(guid), sprache: lang })
+      .then(r => {
+        if (!aktiv) return
+        if (!r) {
+          setDaten(null)
+          setFehler('')
+          return
+        }
+        setDaten(r)
+      })
+      .catch(e => {
+        if (!aktiv) return
+        // Abgelehnter Aufruf ist ein Fehler, kein fehlendes Schema.
+        setDaten(null)
+        setFehler(e && e.message ? e.message : '')
+      })
+      .finally(() => { if (aktiv) setBusy(false) })
+    return () => { aktiv = false }
+  }, [guid, lang, neu])
+
+  const liste = Array.isArray(daten && daten.liste) ? daten.liste : []
+  const q = suche.trim().toLowerCase()
+  const sichtbar = liste.filter(x => {
+    if (filter === 'abgabebereit' && x.status !== 1) return false
+    if (filter === 'offen' && x.status !== 3) return false
+    if (filter === 'fehlgeschlagen' && x.status !== 5) return false
+    if (q && !String(x.titel || '').toLowerCase().includes(q)) return false
+    return true
+  })
+
+  const statusPill = quest => {
+    if (quest.status === 1) return { cls: 'online', label: t('quests.statusReady') }
+    if (quest.status === 3) return { cls: 'gm', label: t('quests.statusActive') }
+    if (quest.status === 5) return { cls: 'ban', label: t('quests.statusFailed') }
+    return { cls: 'offline', label: t('quests.statusUnknown') }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3>{t('quests.title', { count: sichtbar.length })}</h3>
+        <div className="inline">
+          <input
+            type="text"
+            value={suche}
+            onChange={e => setSuche(e.target.value)}
+            placeholder={t('quests.search')}
+            style={{ width: 220 }}
+          />
+          <select value={filter} onChange={e => setFilter(e.target.value)} style={{ width: 170 }}>
+            <option value="alle">{t('quests.filterAll')}</option>
+            <option value="abgabebereit">{t('quests.filterReady')}</option>
+            <option value="offen">{t('quests.filterOpen')}</option>
+            <option value="fehlgeschlagen">{t('quests.filterFailed')}</option>
+          </select>
+        </div>
+      </div>
+      <div className="card-body tight">
+        {busy && !daten ? (
+          <div className="spinner" style={{ padding: 16 }}>{t('quests.loading')}</div>
+        ) : (fehler !== null || (daten && daten.ok === false && daten.verfuegbar !== false)) ? (
+          <div style={{ padding: 16 }}>
+            <div className="error-box" style={{ marginBottom: 8 }}>
+              {t('quests.loadFailed')}
+              {(fehler || (daten && (daten.fehler || daten.error)) || '')
+                ? ` (${fehler || (daten && (daten.fehler || daten.error))})`
+                : ''}
+            </div>
+            <button className="btn sm" onClick={() => setNeu(n => n + 1)}>{t('quests.retry')}</button>
+          </div>
+        ) : daten && (daten.verfuegbar === false || daten.ok === false) ? (
+          <div className="empty" style={{ padding: 16 }}>{t('quests.unavailable')}</div>
+        ) : !liste.length ? (
+          <div className="empty" style={{ padding: 16 }}>{t('quests.empty')}</div>
+        ) : !sichtbar.length ? (
+          <div className="empty" style={{ padding: 16 }}>{t('quests.noMatch')}</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t('quests.thTitle')}</th>
+                  <th className="num">{t('quests.thLevel')}</th>
+                  <th>{t('quests.thStatus')}</th>
+                  <th>{t('quests.thProgress')}</th>
+                  <th>{t('quests.thTimer')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sichtbar.map(quest => {
+                  const st = statusPill(quest)
+                  const fortschritt = fortschrittTeile(quest, t)
+                  const timer = timerText(quest.timer)
+                  return (
+                    <tr key={quest.quest}>
+                      <td>
+                        <strong>{quest.titel || `#${quest.quest}`}</strong>
+                        <div className="muted" style={{ fontSize: 11 }}>#{quest.quest}</div>
+                      </td>
+                      <td className="num">
+                        {quest.stufe}
+                        {quest.minStufe ? (
+                          <span className="muted" style={{ fontSize: 11 }}>
+                            {' '}({t('quests.minLevel', { n: quest.minStufe })})
+                          </span>
+                        ) : null}
+                      </td>
+                      <td><span className={`pill ${st.cls}`}>{st.label}</span></td>
+                      <td className="muted" style={{ fontSize: 11.5 }}>
+                        {fortschritt.length ? fortschritt.join(' · ') : '—'}
+                      </td>
+                      <td className="mono" style={{ fontSize: 11.5 }}>
+                        {timer || <span className="muted">—</span>}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 

@@ -770,20 +770,52 @@ async function gesundheitscheck () {
 }
 
 /*
- * Konfiguration exportieren: config.json an einen vom Nutzer gewaehlten
- * Ort kopieren. Fuer Umzuege auf einen anderen PC und fuer den Support.
+ * Konfiguration exportieren: an einen vom Nutzer gewaehlten Ort schreiben.
+ * Standardmaessig OHNE Geheimnisse (Passwoerter und webhook.url werden
+ * geleert) - ideal fuer Support und Weitergabe. Nur mit ausdruecklichem
+ * mitGeheimnissen === true wird die Konfiguration im Klartext aus store.read()
+ * geschrieben, nicht die verschluesselte Datei.
  */
-async function configExport () {
+function normExportPfad (p) {
+  const r = path.resolve(String(p || ''))
+  return process.platform === 'win32' ? r.toLowerCase() : r
+}
+
+function istAktiveKonfigurationsdatei (ziel, aktiv) {
+  if (!ziel || !aktiv) return false
+  if (normExportPfad(ziel) === normExportPfad(aktiv)) return true
+  try {
+    if (fs.existsSync(ziel) && fs.existsSync(aktiv)) {
+      return normExportPfad(fs.realpathSync(ziel)) === normExportPfad(fs.realpathSync(aktiv))
+    }
+  } catch (_) {}
+  return false
+}
+
+async function configExport ({ mitGeheimnissen } = {}) {
   const store = require('../store')
-  const quelle = store.filePathOf()
+  const mit = mitGeheimnissen === true
   const res = await dialog.showSaveDialog({
     title: 'Konfiguration exportieren',
-    defaultPath: 'wowpanel-config.json',
+    defaultPath: mit ? 'wowpanel-config-mit-zugangsdaten.json' : 'wowpanel-config.json',
     filters: [{ name: 'Konfiguration', extensions: ['json'] }]
   })
   if (res.canceled || !res.filePath) return { ok: false, abgebrochen: true }
-  fs.copyFileSync(quelle, res.filePath)
-  return { ok: true, pfad: res.filePath }
+  if (istAktiveKonfigurationsdatei(res.filePath, store.filePathOf())) {
+    throw new Error('Als Exportziel darf nicht die aktive Konfigurationsdatei gewählt werden.')
+  }
+  let inhalt
+  if (mit) {
+    inhalt = JSON.parse(JSON.stringify(store.read()))
+  } else {
+    inhalt = store.redigiereGeheimnisse(store.read())
+  }
+  fs.writeFileSync(res.filePath, JSON.stringify(inhalt, null, 2), 'utf8')
+  if (mit) {
+    // Klartext-Zugangsdaten im Export: Datei auf den aktuellen Nutzer beschraenken.
+    store.haerteZielBerechtigungen(res.filePath)
+  }
+  return { ok: true, pfad: res.filePath, mitGeheimnissen: mit }
 }
 
 /*
@@ -812,7 +844,16 @@ async function configImport () {
   if (!inhalt.server && !inhalt.mysql && !inhalt.soap) {
     return { ok: false, error: 'Die Datei enthält keine Server-, MySQL- oder SOAP-Abschnitte.' }
   }
-  const neu = store.write(inhalt)
+  let entschluesselt
+  try {
+    entschluesselt = store.entschluessleImport(inhalt)
+  } catch (e) {
+    return {
+      ok: false,
+      error: (e && e.message) || 'Die Datei enthält verschlüsselte Zugangsdaten eines anderen Benutzers/PCs und kann nicht importiert werden.'
+    }
+  }
+  const neu = store.write(entschluesselt)
   return { ok: true, pfad: datei, config: neu }
 }
 

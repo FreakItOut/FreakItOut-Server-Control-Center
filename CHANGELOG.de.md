@@ -8,6 +8,33 @@ Alle nennenswerten Änderungen am FreakItOut Server Control Center. Das Format o
 
 ## [Unveröffentlicht]
 
+## [1.1.0] - 2026-12-19
+
+### Hinzugefügt
+- Panel-Update-Prüfung gegen das neueste GitHub-Release (GitHub Latest, 12-h-Cache, Notizen,
+  „Release öffnen“, manueller Check; Dashboard-Banner + Einstellungen-Karte).
+- Zugangsdaten-Verschlüsselung per Windows DPAPI/`safeStorage` für MySQL-/SOAP-Passwörter und
+  Webhook-URL (transparente Migration, Export standardmäßig ohne Geheimnisse, optional mit
+  Klartext, Import-Prüfung).
+- Ticket-Benachrichtigungen + Sidebar-Badge (60-s-Wächter, neue Ticket-IDs).
+- Spieler-Sitzungsprotokoll (60-s-Sampling, 500 Sitzungen, aktiv/beendet, Online-Dauer +
+  Charakter-Info, Bots ausgeschlossen, Panel muss laufen).
+- Quest-Reiter im Charakter-Detail (`character_queststatus`, lokalisierte Titel,
+  Statusfilter/Suche, echte Fortschrittsziele, Timer, read-only).
+- Vergleich versionierter Konfigurations-Sicherungen mit aktuellem Stand (read-only,
+  symlink-geschützt).
+
+### Geändert / Sicherheit
+- `config.json` speichert Passwörter/Webhook-URL verschlüsselt (`dpapi:v1:`), Klartext nur im
+  Speicher; Ciphertext bleibt bei Entschlüsselungsfehler erhalten.
+- Hilfsfunktionen für Export/Import gehärtet; Panel-Update-URL-Allowlist/SemVer; weniger
+  Config-Schreibvorgänge; Symlink-Härtung; Preload-Event-Check.
+
+### Bekannte Einschränkungen
+- Sitzungen nur approximativ (60 s, Panel muss laufen).
+- DPAPI-Daten sind an Windows-Benutzer/PC gebunden.
+- EXE unsigniert.
+
 ## [1.0.2] - 2026-11-19
 
 ### Geändert

@@ -79,6 +79,7 @@ export const api = {
     teleport: (data) => call('characters.teleport', data),
     maps: () => call('characters.maps'),
     postfach: (guid) => call('characters.postfach', { guid }),
+    quests: (data) => call('characters.quests', data),
     remove: (guid) => call('characters.delete', { guid, bestaetigt: true }),
     deletePreview: (guid) => call('characters.deletePreview', { guid })
   },
@@ -112,7 +113,8 @@ export const api = {
     kommentar: (data) => call('tickets.kommentar', data),
     zuweisen: (data) => call('tickets.zuweisen', data),
     schliessen: (data) => call('tickets.schliessen', data),
-    oeffnen: (data) => call('tickets.oeffnen', data)
+    oeffnen: (data) => call('tickets.oeffnen', data),
+    status: () => call('tickets.status')
   },
   security: {
     uebersicht: () => call('security.uebersicht')
@@ -141,6 +143,10 @@ export const api = {
   online: {
     list: () => call('online.list')
   },
+  // Aufgezeichnete Spielersitzungen (nur solange das Panel läuft)
+  sitzungen: {
+    liste: (data) => call('sitzungen.liste', data)
+  },
   dashboard: {
     stats: () => call('dashboard.stats')
   },
@@ -149,6 +155,11 @@ export const api = {
   diagnose: {
     get: () => call('diagnose.get'),
     crashOrdnerOeffnen: () => call('diagnose.crashOrdnerOeffnen')
+  },
+  // Panel-Update: prüft gegen die GitHub-Releases und öffnet sie im Browser
+  panel: {
+    updatePruefen: (data) => call('panel.updatePruefen', data),
+    releaseOeffnen: () => call('panel.releaseOeffnen')
   },
   gm: {
     items: (search) => call('gm.items', { search }),
@@ -163,7 +174,8 @@ export const api = {
     save: (data) => call('config.save', data),
     search: (data) => call('config.search', data),
     sicherungen: (data) => call('config.sicherungen', data),
-    sicherungZurueckspielen: (data) => call('config.sicherungZurueckspielen', data)
+    sicherungZurueckspielen: (data) => call('config.sicherungZurueckspielen', data),
+    sicherungVergleichen: (data) => call('config.sicherungVergleichen', data)
   },
   modules: {
     list: () => call('modules.list'),
@@ -203,7 +215,7 @@ export const api = {
     realmlistSetzen: (data) => call('system.realmlistSetzen', data),
     clientPruefen: (data) => call('system.clientPruefen', data),
     gesundheitscheck: () => call('system.gesundheitscheck'),
-    configExport: () => call('system.configExport'),
+    configExport: (data) => call('system.configExport', data),
     configImport: () => call('system.configImport'),
     lanAdresse: () => call('system.lanAdresse'),
     freundeOeffnen: (data) => call('system.freundeOeffnen', data),

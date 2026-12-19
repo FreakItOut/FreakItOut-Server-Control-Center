@@ -1,6 +1,6 @@
 {
   "name": "freakitout-server-control-center",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Native Windows control center for AzerothCore 3.3.5 servers",
   "main": "electron/main.js",
   "author": {

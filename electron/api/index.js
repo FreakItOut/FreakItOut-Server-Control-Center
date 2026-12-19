@@ -38,6 +38,8 @@ const logarchiv = require('./logarchiv')
 const guilds = require('./guilds')
 const wirtschaft = require('./wirtschaft')
 const systemverlauf = require('./systemverlauf')
+const panelupdate = require('./panelupdate')
+const sitzungen = require('./sitzungen')
 
 db.init(store)
 soap.init(store)
@@ -47,6 +49,7 @@ profile.init(store, null)
 webhook.init(store)
 spieler.init(store)
 audit.init(store)
+panelupdate.init(store)
 sqlkonsole.init(store)
 statistik.init(store)
 systemverlauf.init(store)
@@ -85,6 +88,9 @@ const routes = {
     }
     return results
   },
+  // Panel-Update: neueste GitHub-Release pruefen und Release-Seite oeffnen
+  'panel.updatePruefen': async (data) => panelupdate.pruefen(data || {}),
+  'panel.releaseOeffnen': async () => panelupdate.releaseOeffnen(),
 
   // ---------- Serversteuerung ----------
   'server.status': async () => serverManager.status(),
@@ -148,6 +154,7 @@ const routes = {
   // zurueckspielen.
   'config.sicherungen': async (data) => configEditor.sicherungenListen(data || {}),
   'config.sicherungZurueckspielen': async (data) => configEditor.sicherungZurueckspielen(data || {}),
+  'config.sicherungVergleichen': async (data) => configEditor.sicherungVergleichen(data || {}),
 
   // ---------- PlayerBots ----------
   'bots.get': async () => bots.get(),
@@ -167,7 +174,7 @@ const routes = {
   'system.realmlistSetzen': async (data) => system.realmlistSetzen(data || {}),
   'system.clientPruefen': async (data) => system.clientPruefen(data || {}),
   'system.gesundheitscheck': async () => system.gesundheitscheck(),
-  'system.configExport': async () => system.configExport(),
+  'system.configExport': async (data) => system.configExport(data || {}),
   'system.configImport': async () => system.configImport(),
   'system.freundeOeffnen': async (data) => system.freundeOeffnen(data || {}),
   'system.freundeSchliessen': async () => system.freundeSchliessen(),
@@ -353,6 +360,7 @@ const routes = {
   'characters.teleport': async (data) => characters.teleport(data || {}),
   'characters.maps': async () => characters.maps(),
   'characters.postfach': async ({ guid }) => characters.postfach(guid),
+  'characters.quests': async (data) => characters.quests(data || {}),
 
   // ---------- Gilden und Wirtschaft (nur lesend) ----------
   'guilds.liste': async (data) => guilds.liste(data || {}),
@@ -398,6 +406,7 @@ const routes = {
   'accounts.setLocked': async (data) => accounts.setLocked(data || {}),
 
   // ---------- Support-Tickets ----------
+  'tickets.status': async () => tickets.status(),
   'tickets.liste': async (data) => tickets.liste(data || {}),
   'tickets.gmCharaktere': async () => tickets.gmCharaktere(),
   'tickets.antworten': async (data) => tickets.antworten(data || {}),
@@ -414,8 +423,9 @@ const routes = {
   'sql.verlauf': async () => ({ liste: sqlkonsole.verlauf() }),
   'sql.verlaufLeeren': async () => sqlkonsole.verlaufLeeren(),
 
-  // ---------- Online-Verlauf ----------
+  // ---------- Online-Verlauf / Spieler-Sitzungen ----------
   'statistik.get': async () => statistik.uebersicht(),
+  'sitzungen.liste': async (data) => sitzungen.liste(data || {}),
 
   // ---------- Log-Archiv ----------
   'logs.dateien': async () => logarchiv.dateien(),

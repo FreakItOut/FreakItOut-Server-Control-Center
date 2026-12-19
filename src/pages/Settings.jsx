@@ -2,6 +2,7 @@
 import api from '../lib/api'
 import { useStatus } from '../App'
 import { useI18n } from '../i18n'
+import PanelUpdateCard from '../components/PanelUpdateCard'
 
 function Settings () {
   const { toast } = useStatus()
@@ -59,9 +60,17 @@ function Settings () {
 
   /* Konfiguration exportieren/importieren (Umzug, Support) */
   const exportieren = async () => {
+    // OK = mit Klartext-Passwörtern, Abbrechen = ohne Geheimnisse
+    const mit = window.confirm(t('settings.configExportFrage'))
     try {
-      const r = await api.system.configExport()
-      if (r && r.ok) toast(t('settings.configExportOk', { pfad: r.pfad }), 'ok')
+      const r = await api.system.configExport({ mitGeheimnissen: mit })
+      if (r && r.ok) {
+        const mitGeheimnissen = r.mitGeheimnissen != null ? !!r.mitGeheimnissen : mit
+        toast(
+          t(mitGeheimnissen ? 'settings.configExportOk' : 'settings.configExportOkSicher', { pfad: r.pfad }),
+          'ok'
+        )
+      }
     } catch (e) {
       toast(e.message, 'err')
     }
@@ -424,6 +433,10 @@ function Settings () {
             <button className="btn sm" onClick={diagnose}>{t('settings.diagnoseBtn')}</button>
           </div>
         </div>
+      </div>
+
+      <div hidden={reiter !== 'verhalten'}>
+        <PanelUpdateCard />
       </div>
 
       {/*

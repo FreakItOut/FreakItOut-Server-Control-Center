@@ -233,6 +233,140 @@ function searchConfig ({ file, term, settingOnly = true }) {
   return { path: data.path, lines: out }
 }
 
+/*
+ * Einfacher Block-Diff zweier Textstaende (CRLF/LF werden normalisiert):
+ * gemeinsamer Anfang und gemeinsames Ende werden uebersprungen, der mittlere
+ * Bereich ergibt "entfernt" (nur im Backup) und "hinzugefuegt" (nur aktuell).
+ */
+function diffZeilen (backupText, aktuellText) {
+  const teilen = text => {
+    const s = String(text == null ? '' : text).replace(/\r\n?/g, '\n')
+    return s === '' ? [] : s.split('\n')
+  }
+  const alt = teilen(backupText)
+  const neu = teilen(aktuellText)
+  let start = 0
+  while (start < alt.length && start < neu.length && alt[start] === neu[start]) start++
+  let endeAlt = alt.length - 1
+  let endeNeu = neu.length - 1
+  while (endeAlt >= start && endeNeu >= start && alt[endeAlt] === neu[endeNeu]) {
+    endeAlt--
+    endeNeu--
+  }
+  const gleich = start + Math.max(0, alt.length - 1 - endeAlt)
+  return {
+    entfernt: alt.slice(start, endeAlt + 1),
+    hinzugefuegt: neu.slice(start, endeNeu + 1),
+    gleich
+  }
+}
+
+function normPfad (p) {
+  const r = path.resolve(String(p || ''))
+  return process.platform === 'win32' ? r.toLowerCase() : r
+}
+
+function normName (n) {
+  const s = String(n || '')
+  return process.platform === 'win32' ? s.toLowerCase() : s
+}
+
+function istRegulaereDatei (p) {
+  try {
+    const st = fs.lstatSync(p)
+    return st.isFile() && !st.isSymbolicLink()
+  } catch (_) {
+    return false
+  }
+}
+
+function realerPfad (p) {
+  try { return fs.realpathSync(p) } catch (_) { return null }
+}
+
+// Nur regulaere Dateien, deren realer Pfad im realen Zielordner liegt.
+function liegtInRealemOrdner (datei, ordnerReal) {
+  if (!ordnerReal) return null
+  const real = realerPfad(datei)
+  if (!real) return null
+  if (normPfad(path.dirname(real)) !== normPfad(ordnerReal)) return null
+  return real
+}
+
+/*
+ * Eine Sicherung mit dem aktuellen Stand der Konfigurationsdatei vergleichen.
+ * Akzeptiert nur Sicherungen, die zur Sicherungsliste dieser Datei gehoeren
+ * (.bak oder eine versionierte Stufe) - kein beliebiger Pfad, keine Symlinks
+ * oder Junctions nach aussen. Es wird nichts veraendert.
+ */
+function sicherungVergleichen ({ file, pfad } = {}) {
+  const p = targetFile(file)
+  if (!pfad) throw new Error('Keine Sicherungsdatei angegeben.')
+  const eintraege = []
+  const konfigOrdnerReal = realerPfad(path.dirname(p))
+  const ordnerPfad = sicherung.sicherungsOrdner(p)
+  let sicherungsOrdnerReal = null
+  /*
+   * Der Sicherungsordner selbst darf kein Symlink/Junction/ReparsePoint sein
+   * und muss als echter Ordner direkt im realen Konfigordner mit dem
+   * erwarteten Namen liegen.
+   */
+  try {
+    const lst = fs.lstatSync(ordnerPfad)
+    if (lst.isDirectory() && !lst.isSymbolicLink() && konfigOrdnerReal) {
+      const real = realerPfad(ordnerPfad)
+      if (real &&
+          normPfad(path.dirname(real)) === normPfad(konfigOrdnerReal) &&
+          normName(path.basename(real)) === normName(path.basename(ordnerPfad))) {
+        sicherungsOrdnerReal = real
+      }
+    }
+  } catch (_) {}
+  if (sicherungsOrdnerReal) {
+    for (const e of sicherung.listen(p)) {
+      if (!e || !e.pfad || !istRegulaereDatei(e.pfad)) continue
+      const real = liegtInRealemOrdner(e.pfad, sicherungsOrdnerReal)
+      if (!real) continue
+      eintraege.push({ ...e, realPfad: real })
+    }
+  }
+  const altPfad = p + '.bak'
+  if (istRegulaereDatei(altPfad)) {
+    const realAlt = liegtInRealemOrdner(altPfad, konfigOrdnerReal)
+    if (realAlt && normName(path.basename(realAlt)) === normName(path.basename(p) + '.bak')) {
+      try {
+        const st = fs.lstatSync(altPfad)
+        eintraege.push({
+          name: path.basename(altPfad),
+          pfad: altPfad,
+          mtime: st.mtimeMs,
+          groesse: st.size,
+          realPfad: realAlt
+        })
+      } catch (_) {}
+    }
+  }
+  const gesucht = normPfad(pfad)
+  const eintrag = eintraege.find(e => normPfad(e.pfad) === gesucht)
+  if (!eintrag) {
+    throw new Error('Diese Datei ist keine Sicherung der gewählten Konfigurationsdatei.')
+  }
+  const aktuellText = fs.readFileSync(p, 'utf8')
+  const backupText = fs.readFileSync(eintrag.realPfad || eintrag.pfad, 'utf8')
+  const d = diffZeilen(backupText, aktuellText)
+  const zeit = Number.isFinite(new Date(eintrag.mtime).getTime())
+    ? new Date(eintrag.mtime).toISOString()
+    : ''
+  return {
+    ok: true,
+    name: eintrag.name,
+    zeit,
+    entfernt: d.entfernt,
+    hinzugefuegt: d.hinzugefuegt,
+    gleich: d.gleich
+  }
+}
+
 module.exports = {
   available,
   resolveTarget,
@@ -242,5 +376,7 @@ module.exports = {
   writeSettings,
   sicherungenListen,
   sicherungZurueckspielen,
-  parseConf
+  sicherungVergleichen,
+  parseConf,
+  __intern: { diffZeilen }
 }

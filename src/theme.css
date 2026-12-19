@@ -1303,6 +1303,40 @@ input[type=checkbox] {
   color: #74e8a7;
 }
 
+/* Ticket-Badge in der Navigation: rot und auch eingeklappt sichtbar. */
+.nav-btn {
+  position: relative;
+}
+
+.nav-btn .nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 90, 90, .55);
+  border-radius: 999px;
+  background: var(--brand-mid);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.sidebar.kollabiert .nav-btn > span.nav-badge {
+  display: inline-flex;
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  font-size: 9px;
+  box-shadow: 0 0 0 1px var(--panel);
+}
+
 /* Aenderungsleiste der Module */
 .save-bar {
   padding: 8px 10px;
