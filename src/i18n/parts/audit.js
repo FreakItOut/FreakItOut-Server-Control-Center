@@ -36,6 +36,7 @@ export default {
         realms: 'Realms',
         maintenance: 'Wartung',
         tickets: 'Tickets',
+        notes: 'Notizen',
         sql: 'Datenbank-Konsole'
       },
       action: {
@@ -101,7 +102,12 @@ export default {
         maintenanceRun: 'Wartung manuell gestartet',
         maintenanceRestart: 'Weltserver-Neustart ausgelöst',
         dbOptimize: 'Datenbank-Wartung gestartet',
-        dbCheck: 'Datenbank-Integrität geprüft'
+        dbCheck: 'Datenbank-Integrität geprüft',
+        characterAccount: 'Konto eines Charakters gewechselt',
+        announcementsSave: 'Geplante Ansagen gespeichert',
+        announceTest: 'Ansage getestet',
+        noteAdd: 'Notiz hinzugefügt',
+        noteDelete: 'Notiz gelöscht'
       }
     }
   },
@@ -142,6 +148,7 @@ export default {
         realms: 'Realms',
         maintenance: 'Maintenance',
         tickets: 'Tickets',
+        notes: 'Notes',
         sql: 'Database console'
       },
       action: {
@@ -207,7 +214,12 @@ export default {
         maintenanceRun: 'Maintenance started manually',
         maintenanceRestart: 'Worldserver restart triggered',
         dbOptimize: 'Database maintenance started',
-        dbCheck: 'Database integrity checked'
+        dbCheck: 'Database integrity checked',
+        characterAccount: 'Character account changed',
+        announcementsSave: 'Scheduled announcements saved',
+        announceTest: 'Announcement tested',
+        noteAdd: 'Note added',
+        noteDelete: 'Note deleted'
       }
     }
   }

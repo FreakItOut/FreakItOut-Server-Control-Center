@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import api from '../lib/api'
 import Modal from '../components/Modal'
+import NotizenKarte from '../components/NotizenKarte'
 import { useStatus } from '../App'
 import { formatDate, gmLevelName } from '../lib/constants'
 import { useI18n } from '../i18n'
@@ -99,6 +100,11 @@ function AccountModal ({ account, onClose, onSaved }) {
           </select>
         </div>
       </div>
+      {!isNew ? (
+        <div style={{ marginTop: 12 }}>
+          <NotizenKarte typ="account" bezug={account.id} />
+        </div>
+      ) : null}
     </Modal>
   )
 }

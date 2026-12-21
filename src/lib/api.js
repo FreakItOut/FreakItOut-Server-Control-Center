@@ -30,6 +30,8 @@ export const api = {
     restartNow: () => call('maintenance.restartNow'),
     dbWartungJetzt: () => call('maintenance.dbWartungJetzt'),
     dbPruefenJetzt: () => call('maintenance.dbPruefenJetzt'),
+    ansagenSpeichern: (data) => call('maintenance.ansagenSpeichern', data),
+    ansageTesten: (data) => call('maintenance.ansageTesten', data),
     on: (handler) => window.api.on('maintenance:progress', handler)
   },
   profile: {
@@ -80,8 +82,22 @@ export const api = {
     maps: () => call('characters.maps'),
     postfach: (guid) => call('characters.postfach', { guid }),
     quests: (data) => call('characters.quests', data),
+    kontoWechseln: (data) => call('characters.kontoWechseln', data),
     remove: (guid) => call('characters.delete', { guid, bestaetigt: true }),
     deletePreview: (guid) => call('characters.deletePreview', { guid })
+  },
+  items: {
+    suche: (data) => call('items.suche', data)
+  },
+  panelLock: {
+    status: () => call('panelLock.status'),
+    setzen: (data) => call('panelLock.setzen', data),
+    pruefen: (data) => call('panelLock.pruefen', data)
+  },
+  notizen: {
+    liste: (data) => call('notizen.liste', data),
+    hinzufuegen: (data) => call('notizen.hinzufuegen', data),
+    loeschen: (data) => call('notizen.loeschen', data)
   },
   guilds: {
     liste: (data) => call('guilds.liste', data),

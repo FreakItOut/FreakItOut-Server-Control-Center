@@ -92,7 +92,23 @@ export default {
       confirmTalents: 'Talente von {name} zurücksetzen? Kostenlos löschen (für GM-Figuren).',
       talentsReset: 'Talente zurückgesetzt.',
       confirmDelete: '„{name}" wirklich löschen? Das ist nicht rückgängig zu machen.',
-      deleted: 'Charakter gelöscht.'
+      deleted: 'Charakter gelöscht.',
+      // Konto wechseln
+      kontoWechseln: 'Konto wechseln',
+      kontoOnline: 'Online-Charaktere können nicht umgezogen werden. Bitte zuerst ausloggen.',
+      kontoModalTitle: '{name} auf anderes Konto umziehen',
+      kontoCurrent: 'Aktuelles Konto: {account} ({username})',
+      kontoSearchPlaceholder: 'Zielkonto suchen …',
+      kontoNoResults: 'Keine Konten gefunden.',
+      kontoLoading: 'Suche Konten …',
+      kontoSelectHint: 'Zielkonto auswählen.',
+      kontoConfirm: '„{name}“ von Konto {von} auf Konto {nach} ({ziel}) umziehen?',
+      kontoGo: 'Konto wechseln',
+      kontoCancel: 'Abbrechen',
+      kontoBusy: 'Wechsle …',
+      kontoDone: 'Konto gewechselt: {name} gehört jetzt zu {ziel}.',
+      kontoSame: 'Das ist bereits das aktuelle Konto.',
+      kontoError: 'Konto-Umzug fehlgeschlagen.'
     }
   },
   en: {
@@ -187,7 +203,22 @@ export default {
       confirmTalents: 'Reset the talents of {name}? Delete free of charge (for GM characters).',
       talentsReset: 'Talents reset.',
       confirmDelete: 'Really delete "{name}"? This cannot be undone.',
-      deleted: 'Character deleted.'
+      deleted: 'Character deleted.',
+      kontoWechseln: 'Change account',
+      kontoOnline: 'Online characters cannot be moved. Please log out first.',
+      kontoModalTitle: 'Move {name} to another account',
+      kontoCurrent: 'Current account: {account} ({username})',
+      kontoSearchPlaceholder: 'Search target account …',
+      kontoNoResults: 'No accounts found.',
+      kontoLoading: 'Searching accounts …',
+      kontoSelectHint: 'Select a target account.',
+      kontoConfirm: 'Move “{name}” from account {von} to account {nach} ({ziel})?',
+      kontoGo: 'Change account',
+      kontoCancel: 'Cancel',
+      kontoBusy: 'Moving …',
+      kontoDone: 'Account changed: {name} now belongs to {ziel}.',
+      kontoSame: 'This is already the current account.',
+      kontoError: 'Account move failed.'
     }
   }
 }

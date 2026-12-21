@@ -1,7 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Routes, Route, NavLink, useLocation } from 'react-router-dom'
 import MenueHinweis, { useMenueHinweis } from './components/MenueHinweis'
 import CommandPalette from './components/CommandPalette'
+import LockScreen from './components/LockScreen'
 import api from './lib/api'
 import Toast from './components/Toast'
 import { useI18n, LANGUAGES } from './i18n'
@@ -137,6 +138,91 @@ function App () {
   const [notifyFilter, setNotifyFilter] = useState('alle')
   // Angeheftete Seiten (Schluessel aus NAV_GROUPS), in der Konfiguration gespeichert.
   const [favoriten, setFavoriten] = useState([])
+
+  /*
+   * Panel-Sperre: Status kommt vom Backend. Solange er unbekannt ist, wird
+   * weder Setup noch Dashboard gezeigt - sonst waere der Inhalt kurz
+   * sichtbar, bevor die Sperre greift.
+   */
+  const [panelLock, setPanelLock] = useState(null)
+  const [panelLocked, setPanelLocked] = useState(false)
+  const lastActivityRef = useRef(Date.now())
+
+  useEffect(() => {
+    let aktiv = true
+    api.panelLock.status()
+      .then(s => {
+        if (!aktiv) return
+        // Beschaedigte Sperrdatei: fail-closed, Entsperren nicht moeglich.
+        const fehler = s && s.fehler ? String(s.fehler) : ''
+        const status = {
+          enabled: !!(s && s.enabled) || !!fehler,
+          autoLockMinutes: Math.max(0, Number(s && s.autoLockMinutes) || 0),
+          fehler
+        }
+        setPanelLock(status)
+        setPanelLocked(status.enabled)
+        lastActivityRef.current = Date.now()
+      })
+      .catch(e => {
+        if (!aktiv) return
+        // Auch ein IPC-Fehler darf das Dashboard nicht zeigen: fail-closed.
+        setPanelLock({
+          enabled: true,
+          autoLockMinutes: 0,
+          fehler: (e && e.message) || 'panelLock.status'
+        })
+        setPanelLocked(true)
+      })
+    return () => { aktiv = false }
+  }, [])
+
+  // Aenderungen aus den Einstellungen sofort uebernehmen (ohne Neustart)
+  useEffect(() => {
+    const onStatus = e => {
+      const s = e && e.detail
+      if (!s) return
+      const fehler = s.fehler ? String(s.fehler) : ''
+      const status = {
+        enabled: !!s.enabled || !!fehler,
+        autoLockMinutes: Math.max(0, Number(s.autoLockMinutes) || 0),
+        fehler
+      }
+      setPanelLock(status)
+      if (fehler) setPanelLocked(true)
+      else if (!status.enabled) setPanelLocked(false)
+      lastActivityRef.current = Date.now()
+    }
+    window.addEventListener('panel:panelLock', onStatus)
+    return () => window.removeEventListener('panel:panelLock', onStatus)
+  }, [])
+
+  // Auto-Sperre nach Inaktivitaet; Aktivitaet setzt den Zeitstempel zurueck.
+  useEffect(() => {
+    if (!panelLock || panelLock.fehler || !panelLock.enabled || panelLock.autoLockMinutes <= 0 || panelLocked) return undefined
+    lastActivityRef.current = Date.now()
+    const aktivitaet = () => { lastActivityRef.current = Date.now() }
+    const events = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'scroll']
+    for (const ev of events) {
+      window.addEventListener(ev, aktivitaet, ev === 'scroll' ? { capture: true, passive: true } : { passive: true })
+    }
+    const iv = setInterval(() => {
+      if (Date.now() - lastActivityRef.current >= panelLock.autoLockMinutes * 60000) {
+        setPanelLocked(true)
+      }
+    }, 15000)
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, aktivitaet, ev === 'scroll' ? { capture: true } : false)
+      }
+      clearInterval(iv)
+    }
+  }, [panelLock, panelLocked])
+
+  const entsperrt = useCallback(() => {
+    lastActivityRef.current = Date.now()
+    setPanelLocked(false)
+  }, [])
 
   useEffect(() => {
     api.settings.get()
@@ -398,6 +484,21 @@ function App () {
     </NavLink>
   )
 
+  // Erst wenn die Panel-Sperre bekannt ist, darf irgendetwas sichtbar werden.
+  if (panelLock === null) {
+    return <div className="spinner">{t('panelLock.checking')}</div>
+  }
+
+  // Beschaedigte/fehlende Sperre: fail-closed, kein Entsperren moeglich.
+  if (panelLock.fehler) {
+    return <LockScreen fehler={panelLock.fehler} />
+  }
+
+  // Gesperrt: Vollbild-PIN vor Setup und Dashboard.
+  if (panelLock.enabled && panelLocked) {
+    return <LockScreen onUnlock={entsperrt} />
+  }
+
   // Solange der Einrichtungsstatus geprueft wird, nicht schon die Uebersicht
   // zeigen: Bei einer frischen Installation dauerte die Pruefung einen
   // Moment, und der Assistent wirkte dadurch "nicht geladen".
@@ -425,6 +526,17 @@ function App () {
           </span>
           <span className="tb-text">{t('app.title')}</span>
           <div className="tb-right">
+            {panelLock.enabled ? (
+              <button
+                className="tb-bell"
+                type="button"
+                title={t('panelLock.lockNow')}
+                aria-label={t('panelLock.lockNow')}
+                onClick={() => setPanelLocked(true)}
+              >
+                🔒
+              </button>
+            ) : null}
             <button
               className="tb-bell"
               title={t('notify.title')}

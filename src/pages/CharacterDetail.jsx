@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import api from '../lib/api'
 import Modal from '../components/Modal'
+import NotizenKarte from '../components/NotizenKarte'
 import { useStatus } from '../App'
 import { useI18n } from '../i18n'
 import { className, raceName, genderName, formatMoney, formatPlaytime, formatDate, mapName, qualityName, qualityColor } from '../lib/constants'
@@ -27,6 +28,66 @@ function CharacterDetail () {
   // Postfach wird erst beim Öffnen des Reiters geladen.
   const [post, setPost] = useState(null)
   const [postBusy, setPostBusy] = useState(false)
+  // Konto-Umzug
+  const [kontoOffen, setKontoOffen] = useState(false)
+  const [kontoSuche, setKontoSuche] = useState('')
+  const [kontoTreffer, setKontoTreffer] = useState([])
+  const [kontoLaden, setKontoLaden] = useState(false)
+  const [kontoZiel, setKontoZiel] = useState(null)
+  const [kontoBusy, setKontoBusy] = useState(false)
+  const [kontoFehler, setKontoFehler] = useState('')
+
+  const kontoModalOeffnen = () => {
+    setKontoSuche('')
+    setKontoTreffer([])
+    setKontoZiel(null)
+    setKontoFehler('')
+    setKontoOffen(true)
+  }
+
+  useEffect(() => {
+    if (!kontoOffen) return undefined
+    let aktiv = true
+    setKontoLaden(true)
+    const id = setTimeout(() => {
+      api.accounts.list({ search: kontoSuche, ohneBots: true })
+        .then(r => {
+          if (!aktiv) return
+          const liste = Array.isArray(r) ? r : ((r && (r.rows || r.liste)) || [])
+          setKontoTreffer(liste)
+        })
+        .catch(e => {
+          if (!aktiv) return
+          setKontoTreffer([])
+          setKontoFehler((e && e.message) || '')
+        })
+        .finally(() => { if (aktiv) setKontoLaden(false) })
+    }, 250)
+    return () => { aktiv = false; clearTimeout(id) }
+  }, [kontoOffen, kontoSuche])
+
+  const kontoWechseln = async () => {
+    if (!kontoZiel || kontoBusy) return
+    if (Number(kontoZiel.id) === Number(c.account)) {
+      setKontoFehler(t('characterDetail.kontoSame'))
+      return
+    }
+    setKontoBusy(true)
+    setKontoFehler('')
+    try {
+      const r = await api.characters.kontoWechseln({ guid: Number(guid), account: kontoZiel.id })
+      if (r && r.ok === false) throw new Error(r.fehler || r.error || t('characterDetail.kontoError'))
+      const zielName = (r && r.username) || kontoZiel.username
+      toast(t('characterDetail.kontoDone', { name: c.name, ziel: zielName }), 'ok')
+      setKontoOffen(false)
+      await load()
+    } catch (e) {
+      setKontoFehler((e && e.message) || t('characterDetail.kontoError'))
+      toast((e && e.message) || t('characterDetail.kontoError'), 'err')
+    } finally {
+      setKontoBusy(false)
+    }
+  }
 
   const load = async () => {
     try {
@@ -148,6 +209,14 @@ function CharacterDetail () {
       <div className="inline mb0" style={{ marginBottom: 14 }}>
         <button className="btn sm" onClick={() => navigate('/characters')}>{t('characterDetail.backToList')}</button>
         <div className="flex-1" />
+        <button
+          className="btn sm"
+          disabled={c.online}
+          title={c.online ? t('characterDetail.kontoOnline') : undefined}
+          onClick={kontoModalOeffnen}
+        >
+          {t('characterDetail.kontoWechseln')}
+        </button>
         <button className="btn sm" onClick={() => setEditing(true)}>{t('characterDetail.edit')}</button>
         <button className="btn sm" onClick={resetTalents}>{t('characterDetail.resetTalents')}</button>
         <button className="btn sm danger" onClick={remove}>{t('characterDetail.delete')}</button>
@@ -254,7 +323,101 @@ function CharacterDetail () {
           </div>
         </div>
         <SitzungenKarte guid={guid} />
+        <NotizenKarte key={guid} typ="character" bezug={Number(guid)} />
         </>
+      ) : null}
+
+      {kontoOffen ? (
+        <Modal
+          title={t('characterDetail.kontoModalTitle', { name: c.name })}
+          onClose={() => { if (!kontoBusy) setKontoOffen(false) }}
+          footer={
+            <>
+              <button className="btn" disabled={kontoBusy} onClick={() => setKontoOffen(false)}>
+                {t('characterDetail.kontoCancel')}
+              </button>
+              <button
+                className="btn primary"
+                disabled={kontoBusy || !kontoZiel || Number(kontoZiel.id) === Number(c.account)}
+                onClick={kontoWechseln}
+              >
+                {kontoBusy ? t('characterDetail.kontoBusy') : t('characterDetail.kontoGo')}
+              </button>
+            </>
+          }
+        >
+          <div className="info-box mb0">
+            {t('characterDetail.kontoCurrent', { account: c.account, username: c.username || '—' })}
+          </div>
+          {c.online ? <div className="error-box mt">{t('characterDetail.kontoOnline')}</div> : null}
+          <div className="field mt">
+            <label>{t('characterDetail.kontoSearchPlaceholder')}</label>
+            <input
+              type="text"
+              value={kontoSuche}
+              onChange={e => setKontoSuche(e.target.value)}
+              placeholder={t('characterDetail.kontoSearchPlaceholder')}
+            />
+          </div>
+          <div className="results" style={{ maxHeight: 240, overflowY: 'auto' }}>
+            {kontoLaden ? (
+              <div className="empty">{t('characterDetail.kontoLoading')}</div>
+            ) : !kontoTreffer.length ? (
+              <div className="empty">{t('characterDetail.kontoNoResults')}</div>
+            ) : (
+              kontoTreffer.map(a => (
+                <div
+                  key={a.id}
+                  role="button"
+                  tabIndex={0}
+                  className="result-row"
+                  style={{
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    background: kontoZiel && Number(kontoZiel.id) === Number(a.id) ? 'var(--panel-3)' : undefined
+                  }}
+                  onClick={() => { setKontoZiel(a); setKontoFehler('') }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      setKontoZiel(a)
+                      setKontoFehler('')
+                    }
+                  }}
+                >
+                  <span>
+                    <strong>{a.username}</strong>
+                    <span className="muted"> · ID {a.id}</span>
+                    {Number(a.id) === Number(c.account) ? (
+                      <span className="pill info" style={{ marginLeft: 6, fontSize: 10 }}>
+                        {t('characterDetail.kontoCurrent', { account: c.account, username: c.username || '—' })}
+                      </span>
+                    ) : null}
+                  </span>
+                  {a.gmlevel > 0 ? <span className="pill gm">GM{a.gmlevel}</span> : null}
+                </div>
+              ))
+            )}
+          </div>
+          {!kontoZiel && !kontoLaden ? <div className="hint">{t('characterDetail.kontoSelectHint')}</div> : null}
+          {kontoZiel && Number(kontoZiel.id) === Number(c.account) ? (
+            <div className="info-box mt">{t('characterDetail.kontoSame')}</div>
+          ) : null}
+          {kontoZiel && Number(kontoZiel.id) !== Number(c.account) ? (
+            <div className="warn-box mt">
+              {t('characterDetail.kontoConfirm', {
+                name: c.name,
+                von: c.account,
+                nach: kontoZiel.id,
+                ziel: kontoZiel.username
+              })}
+            </div>
+          ) : null}
+          {kontoFehler ? <div className="error-box mt">{kontoFehler}</div> : null}
+        </Modal>
       ) : null}
 
       {teleOffen ? (

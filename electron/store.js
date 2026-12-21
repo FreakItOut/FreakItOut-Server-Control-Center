@@ -406,7 +406,9 @@ const defaults = {
     letzteBanReinigung: null,
     // Nach der Datenbank-Wartung zusaetzlich CHECK TABLE laufen lassen
     dbCheck: false,
-    letzteDbPruefung: null
+    letzteDbPruefung: null,
+    // Geplante Ansagen im Spiel (wiederkehrend nach Tag/Uhrzeit)
+    ansagen: []
   },
   /*
    * Dienst-Waechter: Ein laufender Dienst, dessen Port nicht mehr offen ist,
@@ -493,8 +495,17 @@ const defaults = {
     mirror: {
       dir: '',
       keep: 5
+    },
+    // Verschluesselte Sicherungen (AES-256-GCM, Passwort per DPAPI geschuetzt)
+    encrypt: {
+      enabled: false,
+      password: ''
     }
-  }
+  },
+  // Zuletzt gesendete geplante Ansagen: { [id]: 'YYYY-MM-DD' }
+  ansagenGesendet: {},
+  // Interne Support-Notizen zu Konten/Charakteren (neueste zuerst, max 1000)
+  supportNotes: []
 }
 
 let cache = null
@@ -562,12 +573,15 @@ function write (patch) {
    * deepMerge wuerde beendete Eintraege mit dem alten Objekt verschmelzen,
    * sodass sie nie verschwinden. Solche Felder werden komplett ersetzt.
    */
-  if (p && typeof p === 'object' && !Array.isArray(p) &&
-      Object.prototype.hasOwnProperty.call(p, 'sitzungenAktiv')) {
-    const wert = p.sitzungenAktiv
-    cache.sitzungenAktiv = wert && typeof wert === 'object'
-      ? JSON.parse(JSON.stringify(wert))
-      : {}
+  const laufzeitMaps = ['sitzungenAktiv', 'ansagenGesendet']
+  for (const feld of laufzeitMaps) {
+    if (p && typeof p === 'object' && !Array.isArray(p) &&
+        Object.prototype.hasOwnProperty.call(p, feld)) {
+      const wert = p[feld]
+      cache[feld] = wert && typeof wert === 'object'
+        ? JSON.parse(JSON.stringify(wert))
+        : {}
+    }
   }
   schreibeDatei()
   return cache

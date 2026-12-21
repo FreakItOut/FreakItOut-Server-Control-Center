@@ -5,9 +5,11 @@ const fsp = fs.promises
 const os = require('os')
 const path = require('path')
 const zlib = require('zlib')
+const { PassThrough } = require('stream')
 const { spawn } = require('child_process')
 const store = require('../store')
 const db = require('../db')
+const backupcrypto = require('./backupcrypto')
 
 /*
  * Sichern und Wiederherstellen der Server-Datenbank.
@@ -155,7 +157,84 @@ function defaultsDatei () {
  * Welt-Datenbank sind ueber 300 MB, die als Zeichenkette im Speicher waeren
  * mehr als unangenehm.
  */
-function dumpNach (dbName, ziel, ini, komprimieren) {
+function schlafe (ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/*
+ * Wartet darauf, dass alle uebergebenen Stroeme/Prozesse ihr 'close' melden -
+ * mit Zeitlimit, falls ein Handle auf Windows nicht rechtzeitig schliesst.
+ * Erst danach darf eine Zieldatei geloescht werden (sonst schlaegt unlink am
+ * noch offenen WriteStream fehl).
+ */
+function warteAufSchliessen (objekte, timeoutMs = 1500) {
+  return new Promise(resolve => {
+    const liste = [...new Set((objekte || []).filter(Boolean))]
+    let offen = 0
+    let fertig = false
+    let timer = null
+    const ende = () => {
+      if (fertig) return
+      fertig = true
+      if (timer) clearTimeout(timer)
+      resolve()
+    }
+    timer = setTimeout(ende, timeoutMs)
+    if (timer.unref) timer.unref()
+    for (const s of liste) {
+      if (s.closed === true) continue
+      if (s.exitCode !== undefined && s.exitCode !== null) continue
+      offen++
+      let erledigt = false
+      const eins = () => {
+        if (erledigt) return
+        erledigt = true
+        offen--
+        if (offen <= 0) ende()
+      }
+      try { s.once('close', eins) } catch (_) { eins(); continue }
+      try {
+        if (s.closed === true || (s.exitCode !== undefined && s.exitCode !== null)) eins()
+      } catch (_) {}
+    }
+    if (offen <= 0) ende()
+  })
+}
+
+function zerstoereStroeme (ctx) {
+  if (!ctx) return []
+  const liste = []
+  const merke = s => { if (s) liste.push(s) }
+  merke(ctx.gz)
+  merke(ctx.quelle)
+  merke(ctx.aus)
+  if (ctx.p && ctx.p.stdout) merke(ctx.p.stdout)
+  if (ctx.p) merke(ctx.p)
+  for (const s of [ctx.gz, ctx.quelle, ctx.aus, ctx.p && ctx.p.stdout]) {
+    try {
+      if (s && typeof s.destroy === 'function' && !s.destroyed) s.destroy()
+    } catch (_) {}
+  }
+  try {
+    if (ctx.p && ctx.p.exitCode === null && typeof ctx.p.kill === 'function') ctx.p.kill()
+  } catch (_) {}
+  return liste
+}
+
+async function loescheDatei (pfad, versuche = 8) {
+  for (let i = 0; i < versuche; i++) {
+    try {
+      if (!fs.existsSync(pfad)) return true
+      fs.unlinkSync(pfad)
+      return true
+    } catch (_) {
+      if (i < versuche - 1) await schlafe(40 * (i + 1))
+    }
+  }
+  return false
+}
+
+function dumpNach (dbName, ziel, ini, komprimieren, passwort) {
   const args = [
     `--defaults-extra-file=${ini}`,
     '--databases',
@@ -170,78 +249,139 @@ function dumpNach (dbName, ziel, ini, komprimieren) {
     { args: [...args, '--routines', '--events', '--triggers'] },
     { args: [...args, '--triggers'] }
   ]
+  const verschluesseln = typeof passwort === 'string' && passwort.length > 0
 
   return new Promise((resolve, reject) => {
-    // Kette immer:  mysqldump -> [gzip] -> Datei
-    const aus = fs.createWriteStream(ziel)
-    const gz = komprimieren ? zlib.createGzip({ level: 6 }) : null
-    // Die Senke ist immer die Datei. Ohne Komprimierung fliesst der Dump
-    // direkt hinein, mit Komprimierung zuerst durch den Gzip-Strom.
-    const senke = aus
+    let abgeschlossen = false
+    let aktuell = null
 
-    let erledigt = false
-    const scheitern = e => {
-      if (erledigt) return
-      erledigt = true
-      try {
-        if (gz) gz.destroy()
-        aus.destroy()
-      } catch (_) {}
-      try {
-        if (fs.existsSync(ziel)) fs.unlinkSync(ziel)
-      } catch (_) {}
-      reject(e)
+    const raeumeAuf = async ctx => {
+      if (!ctx) return
+      const objekte = zerstoereStroeme(ctx)
+      const warten = [
+        warteAufSchliessen(objekte, 1500)
+      ]
+      /*
+       * Bei Verschluesselung lebt der schreibende Dateistrom in
+       * backupcrypto. Dessen Promise lehnt erst ab, wenn auch der interne
+       * WriteStream geschlossen ist - darauf warten, bevor geloescht wird.
+       */
+      if (ctx.verschluesselt && ctx.fertig) {
+        warten.push(Promise.race([
+          ctx.fertig.then(() => {}, () => {}),
+          schlafe(1500)
+        ]))
+      }
+      await Promise.all(warten)
     }
 
-    aus.on('error', scheitern)
-    if (gz) {
-      gz.on('error', scheitern)
-      // Der Gzip-Strom ist die Quelle fuer die Datei - nicht umgekehrt.
-      // Ein fs.WriteStream kann nichts "an einen Gzip senden".
-      gz.pipe(aus)
+    const abschlussFehler = async (ctx, fehler) => {
+      if (abgeschlossen) return
+      if (ctx) {
+        if (ctx.reagiert) return
+        ctx.reagiert = true
+      }
+      await raeumeAuf(ctx)
+      if (ctx && aktuell === ctx) aktuell = null
+      await loescheDatei(ziel)
+      if (abgeschlossen) return
+      abgeschlossen = true
+      reject(fehler instanceof Error ? fehler : new Error(String(fehler)))
     }
-    senke.on('finish', () => {
-      if (erledigt) return
-      erledigt = true
-      resolve()
-    })
 
+    const fehlerIn = (ctx, e) => {
+      if (abgeschlossen || !ctx || ctx.reagiert) return
+      abschlussFehler(ctx, e)
+    }
+
+    /*
+     * Kette je Versuch: mysqldump -> [gzip] -> [chiffre] -> Datei.
+     * Jeder Versuch hat eigene Stroeme, damit ein Rueckfall auf die
+     * vereinfachte Variante mit frischem Salt/IV neu schreiben kann.
+     */
     const starten = (vollArgs, ersterVersuch) => {
+      if (abgeschlossen) return
       const bin = toolName('mysqldump')
       let p
       try {
         p = spawn(bin, vollArgs, { windowsHide: true })
       } catch (e) {
-        scheitern(new Error(`${bin} konnte nicht gestartet werden: ${e.message}`))
+        abschlussFehler(null, new Error(`${bin} konnte nicht gestartet werden: ${e.message}`))
         return
       }
+
+      const ctx = {
+        p, gz: null, quelle: null, aus: null, fertig: null,
+        verschluesselt: verschluesseln, reagiert: false
+      }
+      aktuell = ctx
       let meldung = ''
       p.stderr.on('data', d => {
         meldung += d.toString()
         if (meldung.length > 8000) meldung = meldung.slice(-8000)
       })
-      p.stdout.on('error', scheitern)
-      p.stdout.pipe(gz || senke)
-      p.on('error', e => scheitern(new Error(`${path.basename(bin)}: ${e.message}`)))
+
+      if (verschluesseln) {
+        const quelle = new PassThrough()
+        ctx.quelle = quelle
+        ctx.fertig = backupcrypto.verschluesseln(quelle, ziel, passwort)
+      } else {
+        const aus = fs.createWriteStream(ziel)
+        ctx.aus = aus
+        ctx.fertig = new Promise((res, rej) => {
+          let geschrieben = false
+          aus.on('finish', () => { geschrieben = true })
+          aus.on('error', rej)
+          aus.on('close', () => {
+            if (geschrieben) res()
+            else rej(new Error('Die Sicherungsdatei wurde vor dem Abschluss geschlossen.'))
+          })
+        })
+      }
+      ctx.fertig.catch(e => fehlerIn(ctx, e))
+
+      const gz = komprimieren ? zlib.createGzip({ level: 6 }) : null
+      ctx.gz = gz
+      const senke = verschluesseln ? ctx.quelle : ctx.aus
+      if (gz) {
+        gz.on('error', e => fehlerIn(ctx, e))
+        gz.pipe(senke)
+        p.stdout.pipe(gz)
+      } else {
+        p.stdout.pipe(senke)
+      }
+      p.stdout.on('error', e => fehlerIn(ctx, e))
+      p.on('error', e => fehlerIn(ctx, new Error(`${path.basename(bin)}: ${e.message}`)))
+
       p.on('close', code => {
-        if (erledigt) return
+        if (abgeschlossen || aktuell !== ctx || ctx.reagiert) return
         if (code === 0) {
-          // mysqldump schliesst stdout von selbst. Bei Komprimierung muss
-          // die Kette gzip -> Datei erst zu Ende geschrieben werden; das
-          // 'finish' der Datei oben loest dann den Promise auf.
+          ctx.fertig.then(() => {
+            if (abgeschlossen || ctx.reagiert || aktuell !== ctx) return
+            abgeschlossen = true
+            aktuell = null
+            resolve()
+          }).catch(e => fehlerIn(ctx, e))
           return
         }
         if (ersterVersuch) {
-          // Auf die vereinfachte Variante zurueckfallen
-          try {
-            if (gz) gz.destroy()
-            aus.destroy()
-            if (fs.existsSync(ziel)) fs.unlinkSync(ziel)
-          } catch (_) {}
-          starten(varianten[1].args, false)
+          // Auf die vereinfachte Variante zurueckfallen. Erst alte Kette
+          // sauber schliessen, Datei entfernen, dann neu starten.
+          ctx.reagiert = true
+          ;(async () => {
+            await raeumeAuf(ctx)
+            if (aktuell === ctx) aktuell = null
+            await loescheDatei(ziel)
+            if (abgeschlossen) return
+            starten(varianten[1].args, false)
+          })().catch(e => {
+            if (abgeschlossen) return
+            abgeschlossen = true
+            reject(e)
+          })
           return
         }
-        scheitern(new Error(meldung.trim() || `${path.basename(bin)} endete mit Code ${code}.`))
+        fehlerIn(ctx, new Error(meldung.trim() || `${path.basename(bin)} endete mit Code ${code}.`))
       })
     }
     starten(varianten[0].args, true)
@@ -278,6 +418,12 @@ async function create () {
 
   const auto = store.read().backup?.auto || {}
   const komprimieren = auto.compress !== false
+  const enc = store.read().backup?.encrypt || {}
+  const verschluesseln = enc.enabled === true
+  const passwort = verschluesseln ? String(enc.password || '') : ''
+  if (verschluesseln && passwort.length < 8) {
+    throw new Error('Verschlüsselung ist aktiv, aber es ist kein Passwort mit mindestens 8 Zeichen gesetzt.')
+  }
 
   const ziel = backupDir()
   fs.mkdirSync(ziel, { recursive: true })
@@ -310,10 +456,11 @@ async function create () {
   const dateien = []
   try {
     for (const name of dbs) {
-      const datei = path.join(ziel, `${PRAEFIX}${stempel}${TRENNER}${name}.sql${komprimieren ? '.gz' : ''}`)
+      const endung = `.sql${komprimieren ? '.gz' : ''}${verschluesseln ? '.enc' : ''}`
+      const datei = path.join(ziel, `${PRAEFIX}${stempel}${TRENNER}${name}${endung}`)
       melden({ phase: 'dump', db: name, meldung: `Sichere ${name} …` })
-      await dumpNach(name, datei, ini, komprimieren)
-      dateien.push(beschreiben(datei))
+      await dumpNach(name, datei, ini, komprimieren, verschluesseln ? passwort : undefined)
+      dateien.push(beschreiben(datei, { encrypted: verschluesseln }))
     }
   } finally {
     try {
@@ -337,6 +484,7 @@ async function create () {
     files: dateien,
     size: summe,
     compressed: komprimieren,
+    encrypted: verschluesseln,
     removed: aufgeraeumt,
     spiegel,
     hinweis
@@ -384,7 +532,76 @@ async function datenbankGroesseBytes (dbs) {
  * laufen in einem Rohr: die Datei ist mehrere hundert MB gross und soll
  * nicht als Ganzes im Speicher stehen.
  */
-function spieleEin (datei, ini, umbenennen = null) {
+function backupPasswort (passwort) {
+  if (typeof passwort === 'string' && passwort !== '') return passwort
+  try {
+    const enc = (store.read().backup || {}).encrypt || {}
+    return typeof enc.password === 'string' ? enc.password : ''
+  } catch (_) {
+    return ''
+  }
+}
+
+/*
+ * Vorpruefung verschluesselter Sicherungen: jede .enc wird genau einmal
+ * authentifiziert, bevor irgendein mysql-Prozess startet. Fehlt das Passwort
+ * oder stimmt es nicht, bricht der Aufruf ab, ohne etwas anzufassen.
+ */
+async function pruefeVerschluesselteDateien (dateien, passwort) {
+  const liste = Array.isArray(dateien) ? dateien : [dateien]
+  for (const d of liste) {
+    if (!String(d || '').toLowerCase().endsWith('.enc')) continue
+    const pw = backupPasswort(passwort)
+    if (!pw) throw new Error('Die Sicherungsdatei ist verschlüsselt, aber es ist kein Passwort angegeben.')
+    try {
+      await backupcrypto.pruefe(d, pw)
+    } catch (e) {
+      throw new Error(`Die verschlüsselte Sicherung ${path.basename(d)} konnte nicht geöffnet werden: ${e.message}`)
+    }
+  }
+}
+
+/*
+ * Mehrere Sicherungsdateien nacheinander einspielen. Die verschluesselten
+ * wurden zuvor von pruefeVerschluesselteDateien authentifiziert; deshalb wird
+ * spieleEin mit bereitsGeprueft aufgerufen (kein zweiter Voll-Leselauf).
+ */
+async function spieleDateienEin (dateien, ini, passwort, spieleEinFn = spieleEin) {
+  for (const d of dateien) {
+    await spieleEinFn(d, ini, null, passwort, { bereitsGeprueft: true })
+  }
+}
+
+/*
+ * Eine (gepackte, ggf. verschluesselte) Sicherungsdatei zurückspielen.
+ * Entpacken und Einspielen laufen in einem Rohr: die Datei ist mehrere
+ * hundert MB gross und soll nicht als Ganzes im Speicher stehen.
+ *
+ * Bei .enc wird der GCM-Tag VOR dem mysql-Start geprueft (erster Lesevorgang)
+ * und danach entschluesselt direkt in mysql gepiped - keine Klartext-
+ * Zwischendatei, und bei falschem Passwort startet mysql gar nicht erst.
+ * entschluesseln() liefert Klartext, bevor der Tag am Stromende geprueft ist;
+ * es darf deshalb NUR nach erfolgreicher pruefe() in mysql gepiped werden.
+ * Das Zeitfenster zwischen pruefe() und dem zweiten Lesen bleibt als
+ * Restrisiko (Datei liegt im lokalen Backup-Ordner) - dafuer gibt es kein
+ * Klartext-Tempfile. Aufrufer, die bereits geprueft haben (restore/verify),
+ * uebergeben optionen.bereitsGeprueft === true.
+ */
+async function spieleEin (datei, ini, umbenennen = null, passwort = undefined, optionen = {}) {
+  const verschluesselt = String(datei || '').toLowerCase().endsWith('.enc')
+  let pw = ''
+  if (verschluesselt) {
+    pw = backupPasswort(passwort)
+    if (!pw) throw new Error('Die Sicherungsdatei ist verschlüsselt, aber es ist kein Passwort angegeben.')
+    const schonGeprueft = !!(optionen && optionen.bereitsGeprueft === true)
+    if (!schonGeprueft) {
+      try {
+        await backupcrypto.pruefe(datei, pw)
+      } catch (e) {
+        throw new Error(`Die verschlüsselte Sicherungsdatei ${path.basename(datei)} konnte nicht geöffnet werden: ${e.message}`)
+      }
+    }
+  }
   return new Promise((resolve, reject) => {
     const bin = toolName('mysql')
     let p
@@ -397,8 +614,10 @@ function spieleEin (datei, ini, umbenennen = null) {
       return
     }
 
-    const quelle = fs.createReadStream(datei)
-    const gz = datei.toLowerCase().endsWith('.gz') ? zlib.createGunzip() : null
+    const quelle = verschluesselt
+      ? backupcrypto.entschluesseln(datei, pw)
+      : fs.createReadStream(datei)
+    const gz = /\.gz(\.enc)?$/i.test(String(datei)) ? zlib.createGunzip() : null
 
     /*
      * Umbenenn-Strom: ersetzt das Datenbank-Token im Dump-Byte-Strom. Damit
@@ -475,6 +694,7 @@ function spieleEin (datei, ini, umbenennen = null) {
       scheitern(new Error(`${path.basename(bin)}: ${e.message}`))
     })
     if (umbenennStrom) umbenennStrom.on('error', scheitern)
+    quelle.on('error', scheitern)
     if (gz) {
       gz.on('error', scheitern)
       if (umbenennStrom) {
@@ -483,10 +703,8 @@ function spieleEin (datei, ini, umbenennen = null) {
         quelle.pipe(gz).pipe(p.stdin)
       }
     } else if (umbenennStrom) {
-      quelle.on('error', scheitern)
       quelle.pipe(umbenennStrom).pipe(p.stdin)
     } else {
-      quelle.on('error', scheitern)
       quelle.pipe(p.stdin)
     }
 
@@ -569,6 +787,36 @@ function spieleEinInDb (datei, ini, datenbank) {
   })
 }
 
+function filtereRestoreDateien (dateien, dbs) {
+  const liste = Array.isArray(dateien) ? dateien.slice() : []
+  const nurDbs = Array.isArray(dbs) && dbs.length ? dbs : null
+  if (!nurDbs) return liste
+  const gefiltert = liste.filter(d => {
+    const name = path.basename(d)
+    return nurDbs.some(n => name.includes(n))
+  })
+  if (!gefiltert.length) {
+    throw new Error('In der gewählten Sicherung liegen keine Dateien für die Auswahl: ' + nurDbs.join(', '))
+  }
+  return gefiltert
+}
+
+/*
+ * Teil-Restore zuerst filtern, dann Groesse und Authentizitaet nur der
+ * ausgewaehlten Dateien pruefen. Eine beschaedigte ungewaehlte .enc darf
+ * einen Teil-Restore der uebrigen Datenbanken nicht blockieren; bei leerer
+ * Auswahl bricht der Restore ab, bevor Server gestoppt werden.
+ */
+async function bereiteRestoreDateienVor (dateien, dbs, passwort) {
+  const gefiltert = filtereRestoreDateien(dateien, dbs)
+  for (const d of gefiltert) {
+    const stat = fs.statSync(d)
+    if (stat.size === 0) throw new Error(`Die Sicherungsdatei ist leer: ${path.basename(d)}`)
+  }
+  await pruefeVerschluesselteDateien(gefiltert, passwort)
+  return gefiltert
+}
+
 /*
  * Wiederherstellen. Lehnt ab, solange ein Server laeuft - ein Restore in den
  * laufenden Betrieb hinein ergibt eine Datenbank, die weder alt noch neu ist.
@@ -576,7 +824,7 @@ function spieleEinInDb (datei, ini, datenbank) {
  * Ohne "file" wird die komplette Sicherung zum Zeitpunkt "stamp" zurueckgespielt,
  * mit "file" nur diese eine Datenbank.
  */
-async function restore ({ file, stamp, dbs } = {}) {
+async function restore ({ file, stamp, dbs, passwort } = {}) {
   const ziel = backupDir()
   const gruppen = gruppiereAlle()
   let dateien = []
@@ -598,10 +846,13 @@ async function restore ({ file, stamp, dbs } = {}) {
     throw new Error('Keine Sicherung angegeben.')
   }
 
-  for (const d of dateien) {
-    const stat = fs.statSync(d)
-    if (stat.size === 0) throw new Error(`Die Sicherungsdatei ist leer: ${path.basename(d)}`)
-  }
+  /*
+   * Teil-Restore: nur die gewaehlten Datenbanken zurueckspielen (z. B. nur
+   * acore_characters, wenn ein Charakter-Import schiefging). Filter, Groesse
+   * und Verschluesselungs-Pruefung laufen VOR dem Stoppen der Server und nur
+   * fuer die ausgewaehlten Dateien.
+   */
+  dateien = await bereiteRestoreDateienVor(dateien, dbs, passwort)
 
   /*
    * Solange ein Server laeuft, wird nicht wiederhergestellt. Die World- und
@@ -622,23 +873,6 @@ async function restore ({ file, stamp, dbs } = {}) {
   }
   if (gestoppt.length) await new Promise(r => setTimeout(r, 5000))
 
-  /*
-   * Teil-Restore: nur die gewaehlten Datenbanken zurueckspielen (z. B. nur
-   * acore_characters, wenn ein Charakter-Import schiefging). Ohne Angabe
-   * kommen alle Dateien der Sicherung in die Datenbank.
-   */
-  const nurDbs = Array.isArray(dbs) && dbs.length ? dbs : null
-  if (nurDbs) {
-    const gefiltert = dateien.filter(d => {
-      const name = path.basename(d)
-      return nurDbs.some(n => name.includes(n))
-    })
-    if (!gefiltert.length) {
-      throw new Error('In der gewählten Sicherung liegen keine Dateien für die Auswahl: ' + nurDbs.join(', '))
-    }
-    dateien = gefiltert
-  }
-
   // Vorher automatisch sichern. Ohne diese Sicherung waere der alte Stand
   // endgueltig weg - deshalb bricht der Restore ab, wenn sie nicht klappt.
   melden({ phase: 'vorher', meldung: 'Vor dem Wiederherstellen wird der aktuelle Stand gesichert …' })
@@ -647,9 +881,7 @@ async function restore ({ file, stamp, dbs } = {}) {
   melden({ phase: 'restore', stamp: stamp || path.basename(dateien[0]), meldung: 'Wiederherstellen läuft …' })
   const ini = defaultsDatei()
   try {
-    for (const d of dateien) {
-      await spieleEin(d, ini)
-    }
+    await spieleDateienEin(dateien, ini, passwort)
     // Pools koennen noch Daten aus der alten Fassung halten
     await db.closeAll()
     melden({ phase: 'fertig', stamp: stamp || path.basename(dateien[0]) })
@@ -714,7 +946,7 @@ function vergleichsTabellen (dbName) {
   return []
 }
 
-async function verify ({ stamp } = {}) {
+async function verify ({ stamp, passwort } = {}) {
   const gruppen = gruppiereAlle().sort((a, b) => (a.created < b.created ? 1 : -1))
   if (!gruppen.length) throw new Error('Keine Sicherung zum Testen vorhanden.')
   /*
@@ -729,6 +961,8 @@ async function verify ({ stamp } = {}) {
   const ini = defaultsDatei()
   const details = []
   try {
+    // Einmal vorab authentifizieren, dann mit bereitsGeprueft einspielen.
+    await pruefeVerschluesselteDateien(g.files.map(f => f.file), passwort)
     for (const f of g.files) {
       const von = f.db
       if (!von) continue
@@ -737,7 +971,7 @@ async function verify ({ stamp } = {}) {
         await db.execute('auth', `DROP DATABASE IF EXISTS \`${nach}\``)
       } catch (_) {}
       melden({ phase: 'verify', meldung: `Prüfe ${von} …` })
-      await spieleEin(f.file, ini, { von, nach })
+      await spieleEin(f.file, ini, { von, nach }, passwort, { bereitsGeprueft: true })
       const [orig] = [await db.execute('auth', 'SELECT COUNT(*) AS c FROM information_schema.tables WHERE table_schema = ?', [von])]
       const [test] = [await db.execute('auth', 'SELECT COUNT(*) AS c FROM information_schema.tables WHERE table_schema = ?', [nach])]
       const origAnz = orig && orig.length ? Number(orig[0].c) : -1
@@ -863,8 +1097,9 @@ function gruppiereAlle () {
 
   for (const name of namen) {
     const lower = name.toLowerCase()
-    if (!lower.endsWith('.sql') && !lower.endsWith('.sql.gz')) continue
+    if (!/\.sql(\.gz)?(\.enc)?$/.test(lower)) continue
     if (!lower.startsWith(PRAEFIX)) continue
+    const encrypted = lower.endsWith('.enc')
 
     const voll = path.join(ordner, name)
     let stat
@@ -876,17 +1111,18 @@ function gruppiereAlle () {
 
     const rest = name.slice(PRAEFIX.length)
     const trenner = rest.indexOf(TRENNER)
-    const stamp = trenner === -1 ? rest.replace(/\.sql(\.gz)?$/i, '') : rest.slice(0, trenner)
+    const stamp = trenner === -1 ? rest.replace(/\.sql(\.gz)?(\.enc)?$/i, '') : rest.slice(0, trenner)
     let dbName = null
     if (trenner !== -1) {
-      dbName = rest.slice(trenner + TRENNER.length).replace(/\.sql(\.gz)?$/i, '')
+      dbName = rest.slice(trenner + TRENNER.length).replace(/\.sql(\.gz)?(\.enc)?$/i, '')
     }
 
     if (!gruppen.has(stamp)) {
-      gruppen.set(stamp, { stamp, files: [], size: 0, created: stat.mtime.toISOString() })
+      gruppen.set(stamp, { stamp, files: [], size: 0, created: stat.mtime.toISOString(), encrypted: false })
     }
     const g = gruppen.get(stamp)
-    g.files.push({ name, file: voll, db: dbName, size: stat.size, created: stat.mtime.toISOString() })
+    g.files.push({ name, file: voll, db: dbName, size: stat.size, created: stat.mtime.toISOString(), encrypted })
+    if (encrypted) g.encrypted = true
     g.size += stat.size
     if (stat.mtime.toISOString() > g.created) g.created = stat.mtime.toISOString()
   }
@@ -1061,7 +1297,19 @@ async function status () {
     })(),
     // Zweites Sicherungsziel
     mirror: spiegelEinstellungen(),
-    mirrorStatus: spiegelStatus()
+    mirrorStatus: spiegelStatus(),
+    // Verschluesselung: nur ob aktiv und ob ein Passwort gesetzt ist - nie das Passwort.
+    encrypt: (() => {
+      try {
+        const enc = (store.read().backup || {}).encrypt || {}
+        return {
+          enabled: enc.enabled === true,
+          hasPassword: typeof enc.password === 'string' && enc.password.length > 0
+        }
+      } catch (_) {
+        return { enabled: false, hasPassword: false }
+      }
+    })()
   }
 }
 
@@ -1226,10 +1474,10 @@ async function spiegele (dateien, stamp) {
     try { namen = await fsp.readdir(m.dir) } catch (_) {}
     const gruppen = new Map()
     for (const name of namen) {
-      if (!/^wowpanel_.*\.sql(\.gz)?$/i.test(name)) continue
+      if (!/^wowpanel_.*\.sql(\.gz)?(\.enc)?$/i.test(name)) continue
       const rest = name.slice(PRAEFIX.length)
       const trenner = rest.indexOf(TRENNER)
-      const st = trenner === -1 ? rest.replace(/\.sql(\.gz)?$/i, '') : rest.slice(0, trenner)
+      const st = trenner === -1 ? rest.replace(/\.sql(\.gz)?(\.enc)?$/i, '') : rest.slice(0, trenner)
       if (!gruppen.has(st)) gruppen.set(st, [])
       gruppen.get(st).push(name)
     }
@@ -1290,7 +1538,52 @@ function spiegelSetzen (patch = {}) {
   return { ok: true, ...spiegelEinstellungen() }
 }
 
+function pruefeEncryptPatch (encRoh) {
+  const e = encRoh && typeof encRoh === 'object' && !Array.isArray(encRoh) ? encRoh : {}
+  const alt = ((store.read().backup || {}).encrypt) || {}
+  const enabled = e.enabled === true
+  let passwort = typeof alt.password === 'string' ? alt.password : ''
+  // Passwort loeschen: explizit per loeschen:true oder password:null.
+  if (e.loeschen === true || e.password === null) {
+    passwort = ''
+  } else if (e.password !== undefined && String(e.password) !== '') {
+    passwort = String(e.password)
+    if (passwort.length < 8) {
+      throw new Error('Das Passwort für die Verschlüsselung muss mindestens 8 Zeichen lang sein.')
+    }
+  }
+  if (enabled && !passwort) {
+    throw new Error('Für die Verschlüsselung muss ein Passwort (mindestens 8 Zeichen) gesetzt sein.')
+  }
+  return { enabled, password: passwort }
+}
+
 async function einstellungenSetzen (patch = {}) {
+  /*
+   * Kombinierter Patch {auto, encrypt}: zuerst beide Teile validieren, dann
+   * in EINEM store.write schreiben und erst danach den Plan starten. So
+   * bleibt bei ungueltigem encrypt auch auto unveraendert und kein Timer
+   * wird neu gestartet.
+   */
+  if (patch && typeof patch === 'object' && Object.prototype.hasOwnProperty.call(patch, 'auto')) {
+    const autoRoh = patch.auto
+    const autoPatch = autoRoh && typeof autoRoh === 'object' && !Array.isArray(autoRoh) ? { ...autoRoh } : {}
+    if (Object.prototype.hasOwnProperty.call(patch, 'encrypt')) {
+      if (autoRoh !== undefined && autoRoh !== null && (typeof autoRoh !== 'object' || Array.isArray(autoRoh))) {
+        throw new Error('Ungültige Einstellungen für die automatische Sicherung.')
+      }
+      const enc = pruefeEncryptPatch(patch.encrypt)
+      store.write({ backup: { auto: autoPatch, encrypt: enc } })
+      const p = planStarten()
+      return {
+        ok: true,
+        plan: plan(),
+        started: p,
+        encrypt: { enabled: enc.enabled, hasPassword: enc.password.length > 0 }
+      }
+    }
+    return einstellungenSetzen(autoPatch)
+  }
   // "verify" gehoert zur Backup-Ebene, nicht in "auto" - der Schalter fuer
   // den monatlichen Wiederherstellungstest kommt hier an.
   if (patch && Object.prototype.hasOwnProperty.call(patch, 'verify')) {
@@ -1310,6 +1603,13 @@ async function einstellungenSetzen (patch = {}) {
     }
     store.write({ backup: { dir } })
     return { ok: true, dir: backupDir() }
+  }
+  // Verschluesselung der Sicherungen: Passwort bleibt erhalten, wenn keins
+  // uebergeben wird; ein neues muss mindestens 8 Zeichen haben.
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'encrypt')) {
+    const enc = pruefeEncryptPatch(patch.encrypt)
+    store.write({ backup: { encrypt: enc } })
+    return { ok: true, encrypt: { enabled: enc.enabled, hasPassword: enc.password.length > 0 } }
   }
   store.write({ backup: { auto: patch } })
   const p = planStarten()
@@ -1341,5 +1641,14 @@ module.exports = {
   defaultsDatei,
   einstellungenSetzen,
   // Fuer Pruefskripte: Kopie und Aufbewahrung ohne echten Dump testen
-  __intern: { spiegele, spiegelEinstellungen, spiegelStatus }
+  __intern: {
+    spiegele,
+    spiegelEinstellungen,
+    spiegelStatus,
+    dumpNach,
+    pruefeVerschluesselteDateien,
+    spieleDateienEin,
+    filtereRestoreDateien,
+    bereiteRestoreDateienVor
+  }
 }

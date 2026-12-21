@@ -1845,3 +1845,130 @@ textarea:focus-visible {
     animation: none !important;
   }
 }
+
+/* ---------------------------------------------------------- Panel-Sperre */
+
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 0%, rgba(255, 31, 31, .10), transparent 55%), var(--bg-deep);
+  -webkit-app-region: drag;
+}
+
+.lock-box {
+  width: 100%;
+  max-width: 340px;
+  padding: 26px 24px 24px;
+  background: #131318;
+  border: 1px solid #2b2b34;
+  border-top: 2px solid var(--brand);
+  border-radius: 14px;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, .65);
+  text-align: center;
+  -webkit-app-region: no-drag;
+}
+
+.lock-icon {
+  font-size: 30px;
+  line-height: 1;
+  margin-bottom: 10px;
+}
+
+.lock-box h2 {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lock-sub {
+  margin-bottom: 16px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.lock-field {
+  text-align: left;
+}
+
+.lock-field input {
+  width: 100%;
+  font-size: 16px;
+  letter-spacing: .18em;
+  text-align: center;
+}
+
+.lock-error {
+  margin-top: 10px;
+  text-align: left;
+}
+
+.lock-submit {
+  width: 100%;
+  margin-top: 14px;
+  padding: 8px 12px;
+}
+
+/* ------------------------------------------------------------- Notizen */
+
+.notizen-liste {
+  display: flex;
+  flex-direction: column;
+}
+
+.notizen-eintrag {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.notizen-eintrag:last-child {
+  border-bottom: 0;
+}
+
+.notizen-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.notizen-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.notizen-eingabe {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.notizen-eingabe textarea {
+  width: 100%;
+}
+
+.notizen-karte.kompakt .card-head {
+  padding: 8px 12px;
+}
+
+.notizen-karte.kompakt .card-head h3 {
+  font-size: 12.5px;
+}
+
+.notizen-karte.kompakt .notizen-text {
+  font-size: 12px;
+}

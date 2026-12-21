@@ -8,6 +8,46 @@ Alle nennenswerten Änderungen am FreakItOut Server Control Center. Das Format o
 
 ## [Unveröffentlicht]
 
+## [1.2.0] - 2026-12-21
+
+### Hinzugefügt
+- Globale, rein lesende Item-Bestandssuche per Name oder ID über Inventar, Postfach, Auktionshaus
+  und Gildenbank, mit Fundorten und Charakter-Links.
+- Charakter-Umzug auf ein anderes Konto nur für offline befindliche Charaktere und nach Bestätigung.
+- Interne Support-Notizen an Konto und Charakter, auch im Ticketdetail sichtbar, aber nicht im Spiel;
+  Notizaktionen erscheinen ohne ihren Text im Aktionsprotokoll.
+- Geplante Ansagen im Spiel täglich oder wöchentlich zu fester Minute, optional nur bei Spielern
+  online, mit Testansage und Dedupe pro Tag; sie laufen nur bei geöffnetem Panel.
+- Optionale Verschlüsselung von Datenbanksicherungen mit AES-256-GCM und scrypt
+  (`.sql.gz.enc`/`.sql.enc`), DPAPI-geschützter Passwortspeicherung, Verifizierung/Rückholung per
+  Passwort und Unterstützung vorhandener unverschlüsselter Sicherungen.
+- Optionale Panel-Sperre per PIN (4–12 Ziffern), manuell und nach Inaktivität, mit Rate-Limit nach
+  Fehlversuchen und Fail-closed bei beschädigter Sperrdatei.
+
+### Geändert
+- Charakter-Links in den Item-Suchergebnissen verwenden `charGuid`.
+- Die Item-Lokalisierung fällt von der Locale-Spalte `ID` auf `entry` und danach auf den Basisnamen zurück.
+- Backup-Einstellungen werden atomar geschrieben.
+- Der ausgewählte Rückhol-Anker bleibt bei einem Fehler der Verifizierung oder Rückholung erhalten.
+- Verifizierung und Rückholung akzeptieren ein eingegebenes Passwort, auch nach Änderung des
+  gespeicherten Passworts.
+- Das gespeicherte Backup-Passwort kann gelöscht werden.
+
+### Sicherheit
+- Sicherungen verwenden AES-256-GCM mit einem per scrypt abgeleiteten Schlüssel; der
+  GCM-Authentifizierungs-Tag wird geprüft, bevor SQL an `mysql` übergeben wird.
+- Die Panel-Sperre verhält sich bei beschädigter Sperrdatei fail-closed und begrenzt Fehlversuche.
+- `panel-lock.json` wird atomar geschrieben und enthält nur Salt und scrypt-Hash, niemals eine Klartext-PIN.
+- Interne Notiztexte werden nicht in das Audit-/Aktionsprotokoll geschrieben.
+
+### Bekannte Einschränkungen
+- Die EXE ist unsigniert.
+- Die Panel-Sperre ist nur eine lokale Bildschirmsperre, und ihr Fehlversuchszähler existiert nur im
+  aktuellen Prozess; sie ersetzt kein Windows-Benutzerkonto.
+- Verschlüsselte Sicherungen sind ohne ihr Passwort nicht wiederherstellbar.
+- Geplante Ansagen laufen nur bei geöffnetem Panel.
+- Die Item-Suche ist rein lesend.
+
 ## [1.1.0] - 2026-12-19
 
 ### Hinzugefügt

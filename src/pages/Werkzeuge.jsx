@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import api from '../lib/api'
 import { useStatus } from '../App'
 import { useI18n } from '../i18n'
-import { formatDate } from '../lib/constants'
+import { formatDate, formatNumber, qualityColor, qualityName } from '../lib/constants'
 
 /*
  * Werkzeuge fuer den Betrieb: Kontosicherheit, eine rein lesende
@@ -12,6 +12,7 @@ import { formatDate } from '../lib/constants'
 
 const TABS = [
   { key: 'sicherheit', label: 'werkzeuge.tabSecurity' },
+  { key: 'items', label: 'items.tab' },
   { key: 'sql', label: 'werkzeuge.tabSql' },
   { key: 'logs', label: 'werkzeuge.tabLogs' }
 ]
@@ -229,6 +230,170 @@ function SicherheitTab () {
         </div>
       </div>
     </>
+  )
+}
+
+/* ---------------------------------------------------------- Item-Suche */
+
+function ItemOrtZeile ({ ort, t }) {
+  const anzahl = ort.anzahl != null ? t('items.amount', { n: formatNumber(ort.anzahl) }) : ''
+  if (ort.art === 'gilde') {
+    return (
+      <>
+        <strong>{ort.gilde || '—'}</strong>
+        {ort.guildId != null ? <span className="muted"> · {t('items.guildId', { id: ort.guildId })}</span> : null}
+        {anzahl ? <span className="pill info" style={{ marginLeft: 6 }}>{anzahl}</span> : null}
+      </>
+    )
+  }
+  // ort.charGuid ist die Charakter-GUID; ort.guid ist nur die Item-Instanz.
+  const name = ort.charGuid != null && ort.charGuid !== ''
+    ? <a href={`#/characters/${ort.charGuid}`}>{ort.name || `#${ort.charGuid}`}</a>
+    : <strong>{ort.name || (ort.guid != null ? `#${ort.guid}` : '—')}</strong>
+  const teile = []
+  if (ort.account) teile.push(t('items.account', { account: ort.account }))
+  if (ort.art === 'inventar' && ort.ort != null) teile.push(t('items.ort', { ort: ort.ort }))
+  if (ort.art === 'post') {
+    if (ort.betreff) teile.push(t('items.subject', { betreff: ort.betreff }))
+    if (ort.mailId != null) teile.push(t('items.mailId', { id: ort.mailId }))
+  }
+  if (ort.art === 'auktion' && ort.auctionId != null) teile.push(t('items.auctionId', { id: ort.auctionId }))
+  return (
+    <>
+      {name}
+      {teile.length ? <span className="muted"> · {teile.join(' · ')}</span> : null}
+      {anzahl ? <span className="pill info" style={{ marginLeft: 6 }}>{anzahl}</span> : null}
+    </>
+  )
+}
+
+function ItemSucheTab () {
+  const { t, lang } = useI18n()
+  const { toast } = useStatus()
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [ergebnis, setErgebnis] = useState(null)
+  const [fehler, setFehler] = useState('')
+
+  const suchen = async e => {
+    if (e) e.preventDefault()
+    const q = text.trim()
+    if (!q || busy) return
+    setBusy(true)
+    setFehler('')
+    try {
+      const r = await api.items.suche({ text: q, sprache: lang })
+      if (r && r.ok === false) throw new Error(r.fehler || r.error || t('items.error'))
+      setErgebnis({
+        items: (r && Array.isArray(r.items) ? r.items : []),
+        quelleFehler: (r && Array.isArray(r.quelleFehler) ? r.quelleFehler : [])
+      })
+    } catch (err) {
+      setErgebnis(null)
+      setFehler((err && err.message) || t('items.error'))
+      toast((err && err.message) || t('items.error'), 'err')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const gruppen = it => {
+    const orte = Array.isArray(it.orte) ? it.orte : []
+    return [
+      { art: 'inventar', titel: t('items.kindInventar'), liste: orte.filter(o => o.art === 'inventar') },
+      { art: 'post', titel: t('items.kindPost'), liste: orte.filter(o => o.art === 'post') },
+      { art: 'auktion', titel: t('items.kindAuktion'), liste: orte.filter(o => o.art === 'auktion') },
+      { art: 'gilde', titel: t('items.kindGilde'), liste: orte.filter(o => o.art === 'gilde') }
+    ]
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3>{t('items.tab')}</h3>
+        <span className="pill info">{t('items.readOnly')}</span>
+      </div>
+      <div className="card-body">
+        <form className="inline mb0" onSubmit={suchen}>
+          <input
+            type="text"
+            className="flex-1"
+            value={text}
+            onChange={e => setText(e.target.value)}
+            placeholder={t('items.searchPlaceholder')}
+            style={{ maxWidth: 420 }}
+          />
+          <button className="btn primary" type="submit" disabled={busy || !text.trim()}>
+            {busy ? t('items.searching') : t('items.search')}
+          </button>
+        </form>
+        <div className="hint">{t('items.hint')}</div>
+
+        {fehler ? <div className="error-box mt">{fehler}</div> : null}
+
+        {!ergebnis && !fehler ? (
+          <div className="empty mt">{t('items.startHint')}</div>
+        ) : null}
+
+        {ergebnis ? (
+          <div className="mt">
+            <div className="muted" style={{ fontSize: 11.5, marginBottom: 4 }}>
+              {t('items.resultCount', { n: ergebnis.items.length })}
+            </div>
+            {ergebnis.quelleFehler.length ? (
+              <div className="muted" style={{ fontSize: 11, marginBottom: 8, opacity: 0.8 }}>
+                {t('items.quelleFehler', { liste: ergebnis.quelleFehler.join(', ') })}
+              </div>
+            ) : null}
+            {!ergebnis.items.length ? (
+              <div className="empty">{t('items.empty')}</div>
+            ) : (
+              ergebnis.items.map(it => {
+                const counts = it.counts || {}
+                const orteGruppen = gruppen(it)
+                const hatOrte = orteGruppen.some(g => g.liste.length)
+                return (
+                  <div className="preset-box" key={it.entry}>
+                    <div className="inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                      <div>
+                        <strong style={{ color: qualityColor(it.quality), fontSize: 14 }}>{it.name}</strong>
+                        <span className="muted" style={{ marginLeft: 8 }}>{t('items.entry', { entry: it.entry })}</span>
+                      </div>
+                      <div className="inline">
+                        <span className="muted" style={{ fontSize: 11.5 }}>
+                          {qualityName(it.quality, t)} · {t('items.itemLevel', { n: it.itemLevel })}
+                        </span>
+                        <span className="pill info">{t('items.total', { n: formatNumber(it.total) })}</span>
+                      </div>
+                    </div>
+                    <div className="inline" style={{ marginTop: 6, flexWrap: 'wrap', gap: 6 }}>
+                      <span className="pill offline">{t('items.breakdownInventar', { n: formatNumber(counts.inventar || 0) })}</span>
+                      <span className="pill offline">{t('items.breakdownPost', { n: formatNumber(counts.post || 0) })}</span>
+                      <span className="pill offline">{t('items.breakdownAuktion', { n: formatNumber(counts.auktion || 0) })}</span>
+                      <span className="pill offline">{t('items.breakdownGilde', { n: formatNumber(counts.gilde || 0) })}</span>
+                    </div>
+                    <div style={{ marginTop: 8 }}>
+                      <div className="muted" style={{ fontSize: 11.5, marginBottom: 2 }}>{t('items.placesTitle')}</div>
+                      {!hatOrte ? <div className="muted" style={{ fontSize: 12 }}>{t('items.placesEmpty')}</div> : null}
+                      {orteGruppen.filter(g => g.liste.length).map(g => (
+                        <div key={g.art} style={{ marginBottom: 4 }}>
+                          <div style={{ fontSize: 11.5, fontWeight: 600 }}>{g.titel}</div>
+                          {g.liste.map((o, i) => (
+                            <div key={`${g.art}-${i}`} className="muted" style={{ fontSize: 12, padding: '1px 0' }}>
+                              <ItemOrtZeile ort={o} t={t} />
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
   )
 }
 
@@ -541,6 +706,7 @@ export default function Werkzeuge () {
         ))}
       </div>
       {tab === 'sicherheit' ? <SicherheitTab /> : null}
+      {tab === 'items' ? <ItemSucheTab /> : null}
       {tab === 'sql' ? <SqlTab /> : null}
       {tab === 'logs' ? <LogsTab /> : null}
     </>

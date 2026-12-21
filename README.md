@@ -45,6 +45,8 @@ always starts from the official repository.
   automatic rollback if the database import fails.
 - Scheduled nightly maintenance, worldserver restarts with in-game warning, database maintenance
   (`ANALYZE`/`OPTIMIZE`) and a `CHECK TABLE` integrity report.
+- Scheduled in-game announcements daily or weekly at a fixed minute, optionally only while players
+  are online, with a test action and per-day deduplication; schedules run only while the panel is open.
 - Module installation from a Git URL or `owner/repo` shorthand, including preflight checks,
   optional SQL import, config generation and build hand-off.
 
@@ -69,11 +71,19 @@ always starts from the official repository.
 - Bans with search, expiry cleanup and optional daily cleanup.
 - Support tickets from `gm_ticket`: comments, replies, assignment, close and reopen, with ticket
   notifications and a sidebar badge for new ticket IDs (60 s watcher).
+- Global read-only item inventory search by name or ID across inventory, mailbox, auction house and
+  guild bank, with locations and links to the owning character where available.
+- Character transfers to another account, only while the character is offline and after confirmation.
+- Internal support notes on accounts and characters, also visible in ticket details but never in game;
+  note operations are recorded in the action log without storing the note text there.
 - Account security overview: GM accounts, locked accounts, failed logins, shared IPs and inactivity.
 
 ### Data and configuration
 - Compressed database backups with retention, verification in throwaway databases, restore preview
   with row-count comparison, and an optional second backup target on another drive or NAS.
+- Optional backup encryption with AES-256-GCM and a scrypt-derived password (`.sql.gz.enc`/`.sql.enc`).
+  The saved password is protected with Windows DPAPI and can be deleted; verification and restore
+  accept a password even after it has changed. Existing unencrypted backups remain readable.
 - Read-only SQL console (`SELECT`, `SHOW`, `EXPLAIN`, `DESCRIBE`, `WITH`), CSV export and history.
 - Module configuration editor for `<configs>/modules/*.conf`, with change preview and versioned
   backups, including a read-only comparison of a versioned configuration backup against the
@@ -89,6 +99,10 @@ always starts from the official repository.
 - Health check, disk-space overview, cleanup helpers and diagnostic exports.
 - Panel update check against the latest GitHub release (dashboard banner and settings card,
   release notes, open-release link and manual check).
+- Optional panel lock with a 4–12 digit PIN, manual locking, automatic locking after inactivity,
+  rate limiting after failed attempts and fail-closed behavior for a damaged lock file. The scrypt
+  hash is stored separately in `panel-lock.json`, not in `config.json` or exports. This local screen
+  lock is not a substitute for a Windows user account.
 
 ## Download
 
@@ -134,7 +148,7 @@ npm run dist       # portable Windows EXE in release/
 npm run pruefe     # run all static checks and mocked integration tests
 ```
 
-The portable build ends up as `release/FreakItOut Server Control Center 1.1.0.exe`.
+The portable build ends up as `release/FreakItOut Server Control Center 1.2.0.exe`.
 
 ## Configuration and security
 
@@ -145,6 +159,11 @@ The portable build ends up as `release/FreakItOut Server Control Center 1.1.0.ex
   DPAPI data is bound to the Windows user/computer. Configuration export omits secrets by default
   (optional export with plain text, import checks included).
 - The app restricts `config.json` permissions to the current Windows user.
+- `panel-lock.json` contains only a salt and scrypt hash, never the plain-text PIN. It is separate
+  from `config.json` and configuration exports; the failed-attempt rate limit is per app process.
+- The optional backup password is stored with DPAPI protection. Keep it safe: losing the password
+  means encrypted backups cannot be restored. Encrypted and unencrypted backups may coexist, and
+  older unencrypted backups remain usable without the password.
 - Use a dedicated MySQL user and a dedicated SOAP account; do not reuse passwords from other
   services.
 - The SQL console is read-only by design. Destructive operations remain explicit actions such as

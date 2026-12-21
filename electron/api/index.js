@@ -40,6 +40,9 @@ const wirtschaft = require('./wirtschaft')
 const systemverlauf = require('./systemverlauf')
 const panelupdate = require('./panelupdate')
 const sitzungen = require('./sitzungen')
+const itemsearch = require('./itemsearch')
+const panelsperre = require('./panelsperre')
+const notizen = require('./notizen')
 
 db.init(store)
 soap.init(store)
@@ -53,6 +56,8 @@ panelupdate.init(store)
 sqlkonsole.init(store)
 statistik.init(store)
 systemverlauf.init(store)
+panelsperre.init(store)
+notizen.init(store)
 
 const routes = {
   // ---------- Einstellungen / Diagnose ----------
@@ -91,6 +96,11 @@ const routes = {
   // Panel-Update: neueste GitHub-Release pruefen und Release-Seite oeffnen
   'panel.updatePruefen': async (data) => panelupdate.pruefen(data || {}),
   'panel.releaseOeffnen': async () => panelupdate.releaseOeffnen(),
+
+  // ---------- Panel-Sperre (PIN) ----------
+  'panelLock.status': async () => panelsperre.status(),
+  'panelLock.setzen': async (data) => panelsperre.setzen(data || {}),
+  'panelLock.pruefen': async (data) => panelsperre.pruefen(data || {}),
 
   // ---------- Serversteuerung ----------
   'server.status': async () => serverManager.status(),
@@ -310,7 +320,7 @@ const routes = {
   'backup.openFolder': async () => backup.ordnerOeffnen(),
   'backup.prune': async (data) => ({ ok: true, removed: backup.aufraeumen((data || {}).keep) }),
   'backup.plan': async () => backup.plan(),
-  'backup.saveSettings': async (data) => backup.einstellungenSetzen((data || {}).auto || data || {}),
+  'backup.saveSettings': async (data) => backup.einstellungenSetzen(data || {}),
   'backup.runNow': async () => backup.automatischSichern(),
   'backup.verify': async (data) => backup.verify(data || {}),
   'backup.spiegelSetzen': async (data) => backup.spiegelSetzen(data || {}),
@@ -322,6 +332,8 @@ const routes = {
   'maintenance.restartNow': async () => maintenance.weltserverNeustarten(),
   'maintenance.dbWartungJetzt': async () => maintenance.dbWarten(),
   'maintenance.dbPruefenJetzt': async () => maintenance.dbPruefen(),
+  'maintenance.ansagenSpeichern': async (data) => maintenance.ansagenSpeichern(data || {}),
+  'maintenance.ansageTesten': async (data) => maintenance.ansageTesten(data || {}),
 
   // ---------- Serverprofile ----------
   'profile.list': async () => ({ liste: profile.liste(), aktiv: profile.aktiverName() }),
@@ -361,6 +373,7 @@ const routes = {
   'characters.maps': async () => characters.maps(),
   'characters.postfach': async ({ guid }) => characters.postfach(guid),
   'characters.quests': async (data) => characters.quests(data || {}),
+  'characters.kontoWechseln': async (data) => characters.kontoWechseln(data || {}),
 
   // ---------- Gilden und Wirtschaft (nur lesend) ----------
   'guilds.liste': async (data) => guilds.liste(data || {}),
@@ -458,7 +471,13 @@ const routes = {
     return { ok: true, groessen: rows.filter(r => dbs.includes(r.name)) }
   },
 
+  // ---------- Interne Support-Notizen ----------
+  'notizen.liste': async (data) => notizen.liste(data || {}),
+  'notizen.hinzufuegen': async (data) => notizen.hinzufuegen(data || {}),
+  'notizen.loeschen': async (data) => notizen.loeschen(data || {}),
+
   // ---------- GM-Werkzeuge ----------
+  'items.suche': async (data) => itemsearch.suche(data || {}),
   'gm.items': async ({ search }) => gm.lookupItems(search),
   'gm.creatures': async ({ search }) => gm.lookupCreatures(search),
   'gm.gameobjects': async ({ search }) => gm.lookupGameObjects(search),
@@ -492,6 +511,7 @@ const AUDIT_ROUTES = {
   'characters.resetTalents': ['characters', 'characterTalents'],
   'characters.delete': ['characters', 'characterDelete'],
   'characters.teleport': ['characters', 'characterTeleport'],
+  'characters.kontoWechseln': ['characters', 'characterAccount'],
   'bans.banAccount': ['bans', 'banAccount'],
   'bans.unbanAccount': ['bans', 'unbanAccount'],
   'bans.banIp': ['bans', 'banIp'],
@@ -537,6 +557,10 @@ const AUDIT_ROUTES = {
   'maintenance.restartNow': ['maintenance', 'maintenanceRestart'],
   'maintenance.dbWartungJetzt': ['maintenance', 'dbOptimize'],
   'maintenance.dbPruefenJetzt': ['maintenance', 'dbCheck'],
+  'maintenance.ansagenSpeichern': ['maintenance', 'announcementsSave'],
+  'maintenance.ansageTesten': ['maintenance', 'announceTest'],
+  'notizen.hinzufuegen': ['notes', 'noteAdd'],
+  'notizen.loeschen': ['notes', 'noteDelete'],
   'sql.ausfuehren': ['sql', 'sqlQuery']
 }
 
@@ -549,7 +573,7 @@ const AUDIT_ROUTES = {
 function auditDetails (payload) {
   if (!payload || typeof payload !== 'object') return ''
   const teile = []
-  for (const key of ['username', 'name', 'account', 'id', 'guid', 'entry', 'ip', 'stamp', 'file', 'kind', 'pfad', 'modul']) {
+  for (const key of ['username', 'name', 'account', 'id', 'guid', 'entry', 'ip', 'stamp', 'file', 'kind', 'pfad', 'modul', 'typ', 'ref']) {
     const wert = payload[key]
     if (wert === undefined || wert === null || wert === '' || typeof wert === 'object') continue
     teile.push(`${key}=${String(wert).slice(0, 80)}`)

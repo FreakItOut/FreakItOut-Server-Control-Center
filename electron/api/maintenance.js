@@ -76,7 +76,175 @@ function plan () {
     naechsterLauf: m.enabled === true ? naechsterLauf(Number(m.stunde) || 3, Number(m.minute) || 0, Math.min(7, Math.max(0, Number(m.wochentag) || 0))).toISOString() : null,
     naechsterRestart: m.restartAktiv === true ? naechsterLauf(Math.min(23, Math.max(0, Number.isInteger(m.restartStunde) ? m.restartStunde : 6)), Math.min(59, Math.max(0, Number.isInteger(m.restartMinute) ? m.restartMinute : 0))).toISOString() : null,
     naechsteDbWartung: m.dbAktiv === true ? naechsterLauf(Math.min(23, Math.max(0, Number.isInteger(Number(m.dbStunde)) ? Number(m.dbStunde) : 4)), Math.min(59, Math.max(0, Number.isInteger(Number(m.dbMinute)) ? Number(m.dbMinute) : 30)), Math.min(7, Math.max(0, Number.isInteger(Number(m.dbWochentag)) ? Number(m.dbWochentag) : 7))).toISOString() : null,
-    naechsteBanReinigung: m.banCleanup === true ? naechsterLauf(Math.min(23, Math.max(0, Number.isInteger(Number(m.banCleanupStunde)) ? Number(m.banCleanupStunde) : 5)), Math.min(59, Math.max(0, Number.isInteger(Number(m.banCleanupMinute)) ? Number(m.banCleanupMinute) : 0))).toISOString() : null
+    naechsteBanReinigung: m.banCleanup === true ? naechsterLauf(Math.min(23, Math.max(0, Number.isInteger(Number(m.banCleanupStunde)) ? Number(m.banCleanupStunde) : 5)), Math.min(59, Math.max(0, Number.isInteger(Number(m.banCleanupMinute)) ? Number(m.banCleanupMinute) : 0))).toISOString() : null,
+    // Geplante Ansagen (wiederkehrend, wochentags-/uhrzeitbezogen)
+    ansagen: normalisiereAnsagen(m.ansagen)
+  }
+}
+
+/* ------------------------------------------------------- Geplante Ansagen */
+
+function ansageText (wert) {
+  const text = String(wert == null ? '' : wert).replace(/\s+/g, ' ').trim()
+  if (!text) throw new Error('Der Ansagetext darf nicht leer sein.')
+  if (text.length > 300) throw new Error('Der Ansagetext darf höchstens 300 Zeichen lang sein.')
+  return text
+}
+
+function ansageZahl (wert, standard, min, max, name) {
+  if (wert === undefined || wert === null || wert === '') return standard
+  const n = Number(wert)
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new Error(`${name} muss eine ganze Zahl von ${min} bis ${max} sein.`)
+  }
+  return n
+}
+
+function neueAnsagenId () {
+  return `a${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function normalisiereAnsagen (roh) {
+  if (!Array.isArray(roh)) return []
+  return roh
+    .filter(a => a && typeof a === 'object')
+    .map((a, i) => ({
+      id: String(a.id || `a${i + 1}`),
+      text: String(a.text || '').replace(/\s+/g, ' ').trim().slice(0, 300),
+      aktiv: a.aktiv === true,
+      wochentag: Math.min(7, Math.max(0, Number.isInteger(Number(a.wochentag)) ? Number(a.wochentag) : 0)),
+      stunde: Math.min(23, Math.max(0, Number.isInteger(Number(a.stunde)) ? Number(a.stunde) : 0)),
+      minute: Math.min(59, Math.max(0, Number.isInteger(Number(a.minute)) ? Number(a.minute) : 0)),
+      nurBeiSpieler: a.nurBeiSpieler === true
+    }))
+    .filter(a => a.text)
+}
+
+/*
+ * Geplante Ansagen speichern: hoechstens 20, Text einzeilig 1..300 Zeichen,
+ * Stunde/Minute/Wochentag geprueft. Vorhandene IDs bleiben erhalten, neue
+ * bekommen eine frische ID.
+ */
+async function ansagenSpeichern ({ ansagen } = {}) {
+  if (!Array.isArray(ansagen)) throw new Error('Ansagen müssen als Liste übergeben werden.')
+  if (ansagen.length > 20) throw new Error('Es können höchstens 20 Ansagen gespeichert werden.')
+  const vergeben = new Set()
+  const liste = ansagen.map((roh, i) => {
+    if (!roh || typeof roh !== 'object' || Array.isArray(roh)) {
+      throw new Error(`Ansage ${i + 1} ist ungültig.`)
+    }
+    const text = ansageText(roh.text)
+    let id = roh.id !== undefined && roh.id !== null ? String(roh.id).trim().slice(0, 80) : ''
+    if (!id || vergeben.has(id)) id = neueAnsagenId()
+    while (vergeben.has(id)) id = neueAnsagenId()
+    vergeben.add(id)
+    return {
+      id,
+      text,
+      aktiv: roh.aktiv === true,
+      wochentag: ansageZahl(roh.wochentag, 0, 0, 7, 'Wochentag'),
+      stunde: ansageZahl(roh.stunde, 0, 0, 23, 'Stunde'),
+      minute: ansageZahl(roh.minute, 0, 0, 59, 'Minute'),
+      nurBeiSpieler: roh.nurBeiSpieler === true
+    }
+  })
+  store.write({ maintenance: { ansagen: liste } })
+  planStarten()
+  return { ok: true, ansagen: liste }
+}
+
+async function ansageTesten ({ text } = {}) {
+  const t = ansageText(text)
+  const antwort = await require('./soap').send('announce ' + t)
+  return { ok: true, antwort }
+}
+
+/*
+ * Ist eine Ansage nach Tag und Uhrzeit faellig? 0 = taeglich, 1..7 = Mo..So
+ * (JS getDay: 0=So, 1=Mo .. 6=Sa).
+ */
+function ansageFaellig (ansage, jetzt = new Date()) {
+  if (!ansage || ansage.aktiv !== true) return false
+  const d = jetzt instanceof Date ? jetzt : new Date(jetzt)
+  if (!Number.isFinite(d.getTime())) return false
+  const wt = Number(ansage.wochentag) || 0
+  if (wt > 0) {
+    const jsTag = wt === 7 ? 0 : wt
+    if (d.getDay() !== jsTag) return false
+  }
+  return d.getHours() === Number(ansage.stunde) && d.getMinutes() === Number(ansage.minute)
+}
+
+function tagSchluessel (d) {
+  const p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+let ansageLaeuft = false
+
+/*
+ * Jede faellige Ansage hoechstens einmal am Tag senden. Der Merker liegt in
+ * ansagenGesendet: { [id]: 'YYYY-MM-DD' }; aeltere Tage werden beim Schreiben
+ * entfernt. "nurBeiSpieler" verschiebt ohne Merker, wenn niemand online ist.
+ */
+async function ansagenPruefen (jetzt = new Date()) {
+  if (ansageLaeuft) return { ok: false, uebersprungen: true }
+  ansageLaeuft = true
+  try {
+    const heute = tagSchluessel(jetzt)
+    const ansagen = plan().ansagen
+    if (!ansagen.length) return { ok: true, gesendet: 0 }
+
+    let gesendet = {}
+    try {
+      const roh = store.read().ansagenGesendet
+      if (roh && typeof roh === 'object' && !Array.isArray(roh)) gesendet = roh
+    } catch (_) {}
+
+    let anzahl = 0
+    for (const a of ansagen) {
+      if (!ansageFaellig(a, jetzt)) continue
+      if (gesendet[a.id] === heute) continue
+      if (a.nurBeiSpieler) {
+        let online = 0
+        try {
+          online = await require('./spieler').zaehleEchteSpieler()
+        } catch (_) {
+          online = 0
+        }
+        if (!(online > 0)) continue
+      }
+      try {
+        await require('./soap').send('announce ' + a.text)
+      } catch (e) {
+        try {
+          console.error('[maintenance] Ansage fehlgeschlagen:', e && e.message ? e.message : String(e))
+        } catch (_) {}
+        continue
+      }
+
+      let aktuell = {}
+      try {
+        const roh = store.read().ansagenGesendet
+        if (roh && typeof roh === 'object' && !Array.isArray(roh)) aktuell = roh
+      } catch (_) {}
+      const neu = { [a.id]: heute }
+      for (const [id, tag] of Object.entries(aktuell)) {
+        if (id !== a.id && tag === heute) neu[id] = tag
+      }
+      try {
+        store.write({ ansagenGesendet: neu })
+      } catch (_) {}
+      gesendet = neu
+      anzahl++
+      send('maintenance:progress', {
+        phase: 'ansage',
+        meldung: `Ansage gesendet: ${a.text.length > 80 ? a.text.slice(0, 77) + '…' : a.text}`
+      })
+    }
+    return { ok: true, gesendet: anzahl }
+  } finally {
+    ansageLaeuft = false
   }
 }
 
@@ -414,6 +582,8 @@ function planStarten () {
       letzterBanTag = schluessel
       banAufraeumen().catch(() => {})
     }
+    // Geplante Ansagen jede Minute pruefen (Merker verhindert Doppelsenden).
+    ansagenPruefen(jetzt).catch(() => {})
     /*
      * Speicherhygiene: Bot-Server fressen binnen Stunden RAM. Ist eine
      * Schwelle gesetzt, wird höchstens alle 30 Minuten geprüft und bei
@@ -490,6 +660,8 @@ async function einstellungenSetzen (patch = {}) {
       banCleanupNurMelden: patch.banCleanupNurMelden != null
         ? patch.banCleanupNurMelden === true
         : alt.banCleanupNurMelden === true
+      // ansagen fehlt hier absichtlich: deepMerge in store.write laesst die
+      // bestehende Ansagenliste stehen, wenn der Patch sie nicht enthaelt.
     }
   })
   return { ok: true, plan: plan(), started: planStarten() }
@@ -506,7 +678,9 @@ module.exports = {
   dbWarten,
   dbPruefen,
   banAufraeumen,
+  ansagenSpeichern,
+  ansageTesten,
   laeuftGerade: () => laeuftGerade,
   // Fuer Pruefskripte: reine Uhrzeit-/Planlogik ohne Timer
-  __intern: { naechsterLauf, plan }
+  __intern: { naechsterLauf, plan, ansageFaellig, ansagenPruefen }
 }

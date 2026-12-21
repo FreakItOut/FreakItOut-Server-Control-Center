@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react'
+﻿import React, { useEffect, useRef, useState } from 'react'
 import api from '../lib/api'
 import { useStatus } from '../App'
 import { useI18n } from '../i18n'
@@ -437,6 +437,10 @@ function Settings () {
 
       <div hidden={reiter !== 'verhalten'}>
         <PanelUpdateCard />
+      </div>
+
+      <div hidden={reiter !== 'verhalten'}>
+        <PanelSperreKarte />
       </div>
 
       {/*
@@ -883,6 +887,7 @@ function Settings () {
       <div hidden={reiter !== 'wartung'}>
         <ProfileKarte />
         <WartungsKarte />
+        <AnsagenKarte />
         <ProtokollKarte />
       </div>
 
@@ -898,6 +903,435 @@ function Settings () {
 }
 
 export default Settings
+
+/* ================================================================== */
+/* Panel-Sperre                                                       */
+/* ================================================================== */
+
+function PanelSperreKarte () {
+  const { toast } = useStatus()
+  const { t } = useI18n()
+  const [status, setStatus] = useState(null)
+  const [laden, setLaden] = useState(true)
+  const [ladefehler, setLadefehler] = useState('')
+  const [enabled, setEnabled] = useState(false)
+  const [autoLock, setAutoLock] = useState(0)
+  const [currentPin, setCurrentPin] = useState('')
+  const [newPin, setNewPin] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [formFehler, setFormFehler] = useState('')
+
+  useEffect(() => {
+    let aktiv = true
+    api.panelLock.status()
+      .then(s => {
+        if (!aktiv) return
+        if (s && s.fehler) {
+          setStatus(null)
+          setLadefehler(String(s.fehler))
+          return
+        }
+        const st = {
+          enabled: !!(s && s.enabled),
+          autoLockMinutes: Math.max(0, Number(s && s.autoLockMinutes) || 0)
+        }
+        setStatus(st)
+        setEnabled(st.enabled)
+        setAutoLock(st.autoLockMinutes)
+        setLadefehler('')
+      })
+      .catch(e => {
+        if (aktiv) setLadefehler((e && e.message) || '')
+      })
+      .finally(() => { if (aktiv) setLaden(false) })
+    return () => { aktiv = false }
+  }, [])
+
+  const nurZiffern = wert => String(wert || '').replace(/\D/g, '').slice(0, 12)
+
+  const speichern = async () => {
+    if (busy || !status) return
+    const auto = Number(autoLock)
+    const pinNeu = newPin
+    if (!Number.isFinite(auto) || auto < 0 || !Number.isInteger(auto)) {
+      setFormFehler(t('panelLock.errAutoLock'))
+      return
+    }
+    if (pinNeu && !/^\d{4,12}$/.test(pinNeu)) {
+      setFormFehler(t('panelLock.errDigits'))
+      return
+    }
+    if (enabled && !status.enabled && !pinNeu) {
+      setFormFehler(t('panelLock.errPinNeeded'))
+      return
+    }
+    if (status.enabled && !currentPin) {
+      setFormFehler(t('panelLock.errCurrentNeeded'))
+      return
+    }
+    setBusy(true)
+    setFormFehler('')
+    try {
+      const r = await api.panelLock.setzen({
+        enabled,
+        pin: pinNeu || undefined,
+        currentPin,
+        autoLockMinutes: auto
+      })
+      if (r && r.ok === false) throw new Error(r.fehler || r.error || '')
+      const roh = (r && r.status) || {}
+      const st = {
+        enabled: roh.enabled != null ? !!roh.enabled : enabled,
+        autoLockMinutes: roh.autoLockMinutes != null ? Math.max(0, Number(roh.autoLockMinutes) || 0) : auto
+      }
+      setStatus(st)
+      setEnabled(st.enabled)
+      setAutoLock(st.autoLockMinutes)
+      setCurrentPin('')
+      setNewPin('')
+      window.dispatchEvent(new CustomEvent('panel:panelLock', { detail: st }))
+      toast(t('panelLock.saved'), 'ok')
+    } catch (e) {
+      const text = (e && e.message) || ''
+      setFormFehler(text)
+      toast(text, 'err')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head"><h3>{t('panelLock.settingsTitle')}</h3></div>
+      <div className="card-body">
+        <p style={{ marginTop: 0 }}>{t('panelLock.settingsIntro')}</p>
+        {laden ? (
+          <div className="spinner">{t('panelLock.checking')}</div>
+        ) : !status ? (
+          <div className="error-box">
+            {t('panelLock.loadError')}{ladefehler ? ` (${ladefehler})` : ''}
+          </div>
+        ) : (
+          <>
+            <div className="info-box" style={{ marginBottom: 10 }}>
+              <strong>{t('panelLock.statusLabel')}:</strong>{' '}
+              {status.enabled
+                ? (status.autoLockMinutes > 0
+                    ? t('panelLock.statusAuto', { n: status.autoLockMinutes })
+                    : t('panelLock.statusManual'))
+                : t('panelLock.statusOff')}
+            </div>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={enabled}
+                onChange={e => setEnabled(e.target.checked)}
+                disabled={busy}
+              />
+              <span>{t('panelLock.enabled')}</span>
+            </label>
+            <div className="field" style={{ maxWidth: 260 }}>
+              <label>{t('panelLock.autoLockLabel')}</label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={autoLock}
+                onChange={e => setAutoLock(e.target.value)}
+                disabled={busy}
+                style={{ width: 110 }}
+              />
+              <div className="hint">{t('panelLock.autoLockHint')}</div>
+            </div>
+            {status.enabled ? (
+              <div className="field" style={{ maxWidth: 260 }}>
+                <label>{t('panelLock.currentPin')}</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={12}
+                  value={currentPin}
+                  onChange={e => setCurrentPin(nurZiffern(e.target.value))}
+                  placeholder={t('panelLock.currentPinPlaceholder')}
+                  disabled={busy}
+                />
+              </div>
+            ) : null}
+            <div className="field" style={{ maxWidth: 260 }}>
+              <label>{t('panelLock.newPin')}</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={12}
+                value={newPin}
+                onChange={e => setNewPin(nurZiffern(e.target.value))}
+                placeholder={t('panelLock.newPinPlaceholder')}
+                disabled={busy}
+              />
+              <div className="hint">{t('panelLock.newPinHint')}</div>
+            </div>
+            {formFehler ? <div className="error-box" style={{ marginBottom: 8 }}>{formFehler}</div> : null}
+            <button className="btn primary" disabled={busy} onClick={speichern}>
+              {busy ? t('panelLock.saving') : t('panelLock.save')}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ================================================================== */
+/* Geplante Ansagen                                                   */
+/* ================================================================== */
+
+const WT_KEYS = [
+  'ansagen.day0',
+  'ansagen.day1',
+  'ansagen.day2',
+  'ansagen.day3',
+  'ansagen.day4',
+  'ansagen.day5',
+  'ansagen.day6',
+  'ansagen.day7'
+]
+
+function normalisiereAnsagen (arr) {
+  return (Array.isArray(arr) ? arr : []).map((a, i) => ({
+    _key: a && a.id != null ? `id-${a.id}` : `alt-${i}`,
+    id: a ? a.id : undefined,
+    text: String((a && a.text) || '').slice(0, 300),
+    aktiv: !a || a.aktiv !== false,
+    wochentag: Math.min(7, Math.max(0, Number(a && a.wochentag) || 0)),
+    stunde: Math.min(23, Math.max(0, Number(a && a.stunde) || 0)),
+    minute: Math.min(59, Math.max(0, Number(a && a.minute) || 0)),
+    nurBeiSpieler: !!(a && a.nurBeiSpieler)
+  }))
+}
+
+function AnsagenKarte () {
+  const { toast } = useStatus()
+  const { t } = useI18n()
+  const [liste, setListe] = useState([])
+  const [laedt, setLaedt] = useState(true)
+  const [fehler, setFehler] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [testBusy, setTestBusy] = useState(null)
+  const nextKeyRef = useRef(1)
+
+  const laden = async () => {
+    setLaedt(true)
+    setFehler('')
+    try {
+      const p = await api.maintenance.get()
+      setListe(normalisiereAnsagen(p && p.ansagen))
+      setDirty(false)
+    } catch (e) {
+      setFehler((e && e.message) || '')
+    } finally {
+      setLaedt(false)
+    }
+  }
+
+  useEffect(() => { laden() }, [])
+
+  const aendern = (key, patch) => {
+    setListe(prev => prev.map(a => a._key === key ? { ...a, ...patch } : a))
+    setDirty(true)
+  }
+
+  const hinzufuegen = () => {
+    const key = `neu-${nextKeyRef.current++}`
+    setListe(prev => [...prev, {
+      _key: key,
+      id: undefined,
+      text: '',
+      aktiv: true,
+      wochentag: 0,
+      stunde: 12,
+      minute: 0,
+      nurBeiSpieler: false
+    }])
+    setDirty(true)
+  }
+
+  const entfernen = key => {
+    setListe(prev => prev.filter(a => a._key !== key))
+    setDirty(true)
+  }
+
+  const testen = async a => {
+    const text = String(a.text || '').trim()
+    if (!text || testBusy) return
+    setTestBusy(a._key)
+    try {
+      const r = await api.maintenance.ansageTesten({ text })
+      if (r && r.ok === false) throw new Error(r.fehler || r.error || '')
+      toast(t('ansagen.testOk', { antwort: (r && r.antwort) || '' }), 'ok')
+    } catch (e) {
+      toast(t('ansagen.testError', { fehler: (e && e.message) || '' }), 'err')
+    } finally {
+      setTestBusy(null)
+    }
+  }
+
+  const speichern = async () => {
+    if (busy) return
+    if (liste.some(a => !String(a.text || '').trim())) {
+      toast(t('ansagen.textRequired'), 'err')
+      return
+    }
+    setBusy(true)
+    try {
+      const ansagen = liste.map(a => {
+        const eintrag = {
+          text: String(a.text).slice(0, 300),
+          aktiv: !!a.aktiv,
+          wochentag: Math.min(7, Math.max(0, Number(a.wochentag) || 0)),
+          stunde: Math.min(23, Math.max(0, Number(a.stunde) || 0)),
+          minute: Math.min(59, Math.max(0, Number(a.minute) || 0)),
+          nurBeiSpieler: !!a.nurBeiSpieler
+        }
+        if (a.id != null) eintrag.id = a.id
+        return eintrag
+      })
+      const r = await api.maintenance.ansagenSpeichern({ ansagen })
+      if (r && r.ok === false) throw new Error(r.fehler || r.error || '')
+      if (r && Array.isArray(r.ansagen)) setListe(normalisiereAnsagen(r.ansagen))
+      setDirty(false)
+      toast(t('ansagen.saved'), 'ok')
+    } catch (e) {
+      toast((e && e.message) || t('ansagen.loadError'), 'err')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="card" style={{ marginTop: 12 }}>
+      <div className="card-head">
+        <h3>{t('ansagen.title')}</h3>
+        {dirty ? <span className="pill gm">{t('ansagen.dirty')}</span> : null}
+      </div>
+      <div className="card-body">
+        {laedt ? (
+          <div className="spinner">{t('common.loading')}</div>
+        ) : fehler ? (
+          <div>
+            <div className="error-box" style={{ marginBottom: 8 }}>
+              {t('ansagen.loadError')}{fehler ? ` (${fehler})` : ''}
+            </div>
+            <button className="btn sm" onClick={laden}>{t('ansagen.retry')}</button>
+          </div>
+        ) : (
+          <>
+            <p style={{ marginTop: 0 }}>{t('ansagen.intro')}</p>
+            {!liste.length ? <div className="empty">{t('ansagen.empty')}</div> : null}
+            {liste.map(a => (
+              <div key={a._key} className="preset-box" style={{ marginBottom: 10 }}>
+                <div className="inline" style={{ alignItems: 'flex-start' }}>
+                  <label className="check-row" style={{ margin: '22px 0 0', flex: '0 0 auto' }}>
+                    <input
+                      type="checkbox"
+                      checked={a.aktiv}
+                      onChange={e => aendern(a._key, { aktiv: e.target.checked })}
+                      disabled={busy}
+                    />
+                    <span>{t('ansagen.active')}</span>
+                  </label>
+                  <div className="field" style={{ flex: 1, margin: 0, minWidth: 220 }}>
+                    <label>
+                      {t('ansagen.textLabel')}{' '}
+                      <span className="muted" style={{ fontWeight: 400 }}>
+                        ({t('ansagen.chars', { n: a.text.length })})
+                      </span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={a.text}
+                      onChange={e => aendern(a._key, { text: e.target.value.slice(0, 300) })}
+                      placeholder={t('ansagen.textPlaceholder')}
+                      disabled={busy}
+                    />
+                  </div>
+                </div>
+                <div className="inline" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                  <div className="field" style={{ margin: 0, width: 150 }}>
+                    <label>{t('ansagen.weekday')}</label>
+                    <select
+                      value={a.wochentag}
+                      onChange={e => aendern(a._key, { wochentag: Number(e.target.value) })}
+                      disabled={busy}
+                    >
+                      {WT_KEYS.map((k, i) => <option key={k} value={i}>{t(k)}</option>)}
+                    </select>
+                  </div>
+                  <div className="field" style={{ margin: 0, width: 170 }}>
+                    <label>{t('ansagen.time')}</label>
+                    <div className="inline mb0">
+                      <input
+                        type="number"
+                        min="0"
+                        max="23"
+                        value={a.stunde}
+                        aria-label={t('ansagen.hour')}
+                        onChange={e => aendern(a._key, { stunde: e.target.value })}
+                        style={{ width: 60 }}
+                        disabled={busy}
+                      />
+                      <span className="muted">:</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="59"
+                        value={a.minute}
+                        aria-label={t('ansagen.minute')}
+                        onChange={e => aendern(a._key, { minute: e.target.value })}
+                        style={{ width: 60 }}
+                        disabled={busy}
+                      />
+                    </div>
+                  </div>
+                  <label className="check-row" style={{ margin: 0, alignSelf: 'flex-end', paddingBottom: 6 }}>
+                    <input
+                      type="checkbox"
+                      checked={a.nurBeiSpieler}
+                      onChange={e => aendern(a._key, { nurBeiSpieler: e.target.checked })}
+                      disabled={busy}
+                    />
+                    <span>{t('ansagen.onlyPlayers')}</span>
+                  </label>
+                  <div className="inline" style={{ marginLeft: 'auto', alignSelf: 'flex-end' }}>
+                    <button
+                      className="btn sm"
+                      disabled={busy || testBusy === a._key || !String(a.text || '').trim()}
+                      onClick={() => testen(a)}
+                    >
+                      {testBusy === a._key ? t('ansagen.testing') : t('ansagen.test')}
+                    </button>
+                    <button className="btn sm danger" disabled={busy} onClick={() => entfernen(a._key)}>
+                      {t('ansagen.delete')}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+            <div className="inline" style={{ marginTop: 8 }}>
+              <button className="btn" onClick={hinzufuegen} disabled={busy}>{t('ansagen.add')}</button>
+              <button className="btn primary" onClick={speichern} disabled={busy || !dirty}>
+                {busy ? t('ansagen.saving') : t('ansagen.save')}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
 
 /* ================================================================== */
 /* Serverprofile                                                      */

@@ -23,7 +23,10 @@ const BEREICHE = [
   'gm',
   'installer',
   'realms',
-  'maintenance'
+  'maintenance',
+  'tickets',
+  'notes',
+  'sql'
 ]
 
 function Audit () {

@@ -38,6 +38,10 @@ function Backup () {
   // Datenbankgrößen für den Wiederherstellungs-Dialog
   const [dbGroessen, setDbGroessen] = useState(null)
   const [frage, setFrage] = useState(null)
+  // Passwoerter fuer verschluesselte Sicherungen - nur im Zustand, nie gespeichert
+  const [restorePw, setRestorePw] = useState('')
+  const [verifyPw, setVerifyPw] = useState('')
+  const [rueckholPw, setRueckholPw] = useState('')
   // Drei Ansichten statt einer langen Seite.
   const [reiter, setReiter] = useState(() => {
     try { return localStorage.getItem('backup.tab') || 'sichern' } catch (_) { return 'sichern' }
@@ -152,6 +156,7 @@ function Backup () {
 
   const wiederherstellen = async arg => {
     setFrage(null)
+    setRestorePw('')
     setLaeuft(true)
     setMeldung(t('backup.restoring'))
     try {
@@ -164,9 +169,11 @@ function Backup () {
       )
       setMeldung('')
       laden()
+      return true
     } catch (e) {
       setMeldung('')
       toast(e.message, 'err')
+      return false
     } finally {
       setLaeuft(false)
     }
@@ -236,9 +243,11 @@ function Backup () {
   const belegt = statusDaten?.belegt ?? 0
   // Aelteste Sicherung, die noch nie geprueft wurde - der Fall, der bei
   // einer langen Kette am ehesten weh tut.
+  const sicherungVerschluesselt = g => !!(g && (g.encrypted || (g.files || []).some(f => f.encrypted)))
   const aeltesteOhneTest = liste.sets.length
     ? [...liste.sets].reverse().find(s => !s.test)
     : null
+  const aeltesteOhneTestVerschluesselt = sicherungVerschluesselt(aeltesteOhneTest)
 
   /*
    * Sicherungsvergleich fuer die Rueckfrage: Alter der Sicherung und - wenn
@@ -277,11 +286,16 @@ function Backup () {
   }, [])
 
   const sicherungTesten = async stamp => {
+    const sicherungStamp = typeof stamp === 'string' ? stamp : ''
     setVerifyLaeuft(true)
     setVerifyMeldung(t('backup.verifyLaeuft'))
     try {
-      const r = await api.backup.verify(stamp ? { stamp } : undefined)
+      const daten = {}
+      if (sicherungStamp) daten.stamp = sicherungStamp
+      if (verifyPw) daten.passwort = verifyPw
+      const r = await api.backup.verify(Object.keys(daten).length ? daten : undefined)
       setVerifyMeldung(t('backup.verifyOk', { stamp: r.stamp, details: r.details.map(d => `${d.db} ${d.ok ? '✓' : '✗'}`).join(', ') }))
+      setVerifyPw('')
       laden()
     } catch (e) {
       setVerifyMeldung('')
@@ -407,7 +421,12 @@ function Backup () {
    */
   const rueckholStarten = async () => {
     if (!rueckhol || laeuft) return
-    await wiederherstellen({ stamp: rueckhol.stamp })
+    const daten = { stamp: rueckhol.stamp }
+    if (rueckholPw) daten.passwort = rueckholPw
+    const ok = await wiederherstellen(daten)
+    // Fehlgeschlagen (z. B. falsches Passwort): Anker und Eingabe behalten.
+    if (!ok) return
+    setRueckholPw('')
     try { await api.installer.fremdRueckholVerwerfen() } catch (_) {}
     setRueckhol(null)
     setFremdErgebnis(null)
@@ -423,9 +442,12 @@ function Backup () {
     if (!rueckhol || pruefLaeuft) return
     setPruefLaeuft(true)
     try {
-      const r = await api.backup.verify({ stamp: rueckhol.stamp })
+      const daten = { stamp: rueckhol.stamp }
+      if (rueckholPw) daten.passwort = rueckholPw
+      const r = await api.backup.verify(daten)
       const details = (r.details || []).map(d => `${d.db} ${d.ok ? '✓' : '✗'}`).join(', ')
       toast(t('backup.rueckholPruefungOk', { stamp: r.stamp, details }), r.ok ? 'ok' : 'warn')
+      setRueckholPw('')
       laden()
     } catch (e) {
       toast(e.message, 'err')
@@ -531,7 +553,12 @@ function Backup () {
         */}
       {anzSicherungen && aeltesteOhneTest && !verifyLaeuft ? (
         <div className="warn-box mb0" style={{ marginBottom: 12 }}>
-          <span>{t('backup.verifyOldestHint', { stamp: aeltesteOhneTest.stamp })}</span>
+          <span>
+            {t('backup.verifyOldestHint', { stamp: aeltesteOhneTest.stamp })}
+            {aeltesteOhneTestVerschluesselt ? (
+              <> <strong>🔒 {t('backup.encOldestHint')}</strong></>
+            ) : null}
+          </span>
           <button
             className="btn sm"
             style={{ marginLeft: 10 }}
@@ -563,8 +590,20 @@ function Backup () {
                 ))}
               </tbody>
             </table>
+            <div className="field" style={{ maxWidth: 420, marginTop: 12 }}>
+              <label>{t('backup.encVerifyPassword')}</label>
+              <input
+                type="password"
+                autoComplete="off"
+                value={verifyPw}
+                onChange={e => setVerifyPw(e.target.value)}
+                placeholder={t('backup.encVerifyPasswordPlaceholder')}
+                disabled={verifyLaeuft}
+              />
+              <div className="hint">{t('backup.encVerifyHint')}</div>
+            </div>
             <div className="inline mt" style={{ alignItems: 'center' }}>
-              <button className="btn" onClick={sicherungTesten} disabled={verifyLaeuft || !anzSicherungen}>
+              <button className="btn" onClick={() => sicherungTesten()} disabled={verifyLaeuft || !anzSicherungen}>
                 {verifyLaeuft ? t('backup.verifyLaeuft') : t('backup.verifyJetzt')}
               </button>
               <label className="check-row" style={{ margin: 0 }}>
@@ -606,12 +645,28 @@ function Backup () {
           </div>
           {rueckhol && !laeuft ? (
             rueckholDa ? (
-              <div className="warn-box" style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span style={{ flex: '1 1 240px' }}>{t('backup.rueckholHinweis', { stamp: rueckhol.stamp })}</span>
-                <button className="btn" onClick={rueckholPruefen} disabled={pruefLaeuft || laeuft}>
-                  {pruefLaeuft ? t('backup.rueckholPruefungLaeuft') : t('backup.rueckholPruefen')}
-                </button>
-                <button className="btn danger" onClick={rueckholStarten}>{t('backup.rueckholKnopf')}</button>
+              <div className="warn-box" style={{ marginTop: 12, display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                <div className="inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                  <span style={{ flex: '1 1 240px' }}>{t('backup.rueckholHinweis', { stamp: rueckhol.stamp })}</span>
+                  <div className="inline">
+                    <button className="btn" onClick={rueckholPruefen} disabled={pruefLaeuft || laeuft}>
+                      {pruefLaeuft ? t('backup.rueckholPruefungLaeuft') : t('backup.rueckholPruefen')}
+                    </button>
+                    <button className="btn danger" onClick={rueckholStarten} disabled={laeuft || pruefLaeuft}>{t('backup.rueckholKnopf')}</button>
+                  </div>
+                </div>
+                <div className="field" style={{ margin: 0, maxWidth: 420 }}>
+                  <label>{t('backup.encVerifyPassword')}</label>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={rueckholPw}
+                    onChange={e => setRueckholPw(e.target.value)}
+                    placeholder={t('backup.encVerifyPasswordPlaceholder')}
+                    disabled={pruefLaeuft || laeuft}
+                  />
+                  <div className="hint">{t('backup.encVerifyHint')}</div>
+                </div>
               </div>
             ) : (
               <div className="info-box" style={{ marginTop: 12, fontSize: 12 }}>
@@ -954,6 +1009,13 @@ function Backup () {
         </div>
       </div>
 
+      <div hidden={reiter !== 'sichern'}>
+        <VerschluesselungKarte
+          statusDaten={statusDaten}
+          onUpdate={enc => setStatusDaten(s => ({ ...(s || {}), encrypt: enc }))}
+        />
+      </div>
+
       <div className="card" hidden={reiter !== 'sichern'}>
         <div className="card-head">
           <h3>{t('backup.createHead')}</h3>
@@ -1042,7 +1104,17 @@ function Backup () {
                 <button
                   className="btn sm"
                   disabled={laeuft || !vorhandeneStamps.has(e.sicherung)}
-                  onClick={() => setFrage({ art: 'restoreAll', stamp: e.sicherung, name: e.sicherung, count: 1 })}
+                  onClick={() => {
+                    const eintrag = liste.sets.find(s => s.stamp === e.sicherung)
+                    setRestorePw('')
+                    setFrage({
+                      art: 'restoreAll',
+                      stamp: e.sicherung,
+                      name: e.sicherung,
+                      count: 1,
+                      encrypted: !!(eintrag && (eintrag.encrypted || (eintrag.files || []).some(f => f.encrypted)))
+                    })
+                  }}
                 >
                   {vorhandeneStamps.has(e.sicherung) ? t('backup.updateZurueck') : t('backup.updateWeg')}
                 </button>
@@ -1081,6 +1153,11 @@ function Backup () {
                         {t('backup.verifyBadgeUnknown')}
                       </span>
                     )}
+                    {g.encrypted || (g.files || []).some(f => f.encrypted) ? (
+                      <span className="pill info" style={{ marginLeft: 6, fontSize: 10 }}>
+                        🔒 {t('backup.encBadge')}
+                      </span>
+                    ) : null}
                     <div className="muted" style={{ fontSize: 11.5 }}>
                       {t('backup.createdWith')} {zeitpunkt(g.created)} · {formatBytes(g.size)} · {t(g.files.length === 1 ? 'backup.dbFile' : 'backup.dbFiles', { count: g.files.length })}
                     </div>
@@ -1094,7 +1171,16 @@ function Backup () {
                     <button
                       className="btn sm"
                       disabled={laeuft}
-                      onClick={() => setFrage({ art: 'restoreAll', stamp: g.stamp, name: g.stamp, count: g.files.length })}
+                      onClick={() => {
+                        setRestorePw('')
+                        setFrage({
+                          art: 'restoreAll',
+                          stamp: g.stamp,
+                          name: g.stamp,
+                          count: g.files.length,
+                          encrypted: !!(g.encrypted || (g.files || []).some(f => f.encrypted))
+                        })
+                      }}
                     >
                       {t('backup.restoreAll')}
                     </button>
@@ -1119,10 +1205,18 @@ function Backup () {
                     <span key={f.file} className="inline" style={{ gap: 4 }}>
                       <span className="mono" style={{ fontSize: 11.5 }}>{f.db || f.name}</span>
                       <span className="muted" style={{ fontSize: 11 }}>{formatBytes(f.size)}</span>
+                      {f.encrypted ? (
+                        <span className="pill info" style={{ fontSize: 10 }}>
+                          🔒 {t('backup.encBadge')}
+                        </span>
+                      ) : null}
                       <button
                         className="btn sm"
                         disabled={laeuft}
-                        onClick={() => setFrage({ art: 'restoreOne', file: f.file, name: f.name, db: f.db })}
+                        onClick={() => {
+                          setRestorePw('')
+                          setFrage({ art: 'restoreOne', file: f.file, name: f.name, db: f.db, encrypted: !!f.encrypted })
+                        }}
                       >
                         {t('backup.restoreThis')}
                       </button>
@@ -1149,21 +1243,23 @@ function Backup () {
               ? t('backup.confirmDeleteTitle')
               : (frage.art === 'restoreAll' ? t('backup.confirmRestoreAllTitle') : t('backup.confirmRestoreTitle'))
           }
-          onClose={() => setFrage(null)}
+          onClose={() => { setFrage(null); setRestorePw('') }}
           footer={
             <>
-              <button className="btn" onClick={() => setFrage(null)}>{t('backup.abort')}</button>
+              <button className="btn" onClick={() => { setFrage(null); setRestorePw('') }}>{t('backup.abort')}</button>
               <button
                 className="btn primary"
                 disabled={laeuft}
                 onClick={() => {
                   if (frage.art === 'remove') return loeschen(frage.stamp)
                   if (frage.art === 'restoreAll') {
-                    return wiederherstellen(
-                      frage.dbs && frage.dbs.length ? { stamp: frage.stamp, dbs: frage.dbs } : { stamp: frage.stamp }
-                    )
+                    const daten = frage.dbs && frage.dbs.length ? { stamp: frage.stamp, dbs: frage.dbs } : { stamp: frage.stamp }
+                    if (frage.encrypted) daten.passwort = restorePw
+                    return wiederherstellen(daten)
                   }
-                  return wiederherstellen({ file: frage.file })
+                  const daten = { file: frage.file }
+                  if (frage.encrypted) daten.passwort = restorePw
+                  return wiederherstellen(daten)
                 }}
               >
                 {frage.art === 'remove' ? t('backup.confirmDelete') : t('backup.confirmRestore')}
@@ -1183,6 +1279,19 @@ function Backup () {
           </p>
           {frage.art !== 'remove' ? (
             <>
+              {frage.encrypted ? (
+                <div className="field" style={{ marginBottom: 10 }}>
+                  <label>{t('backup.encRestorePassword')}</label>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={restorePw}
+                    onChange={e => setRestorePw(e.target.value)}
+                    placeholder={t('backup.encRestorePasswordPlaceholder')}
+                  />
+                  <div className="hint">{t('backup.encRestoreHint')}</div>
+                </div>
+              ) : null}
               <div className="error-box">{t('backup.restoreOverwrite')}</div>
               <p>{t('backup.restoreSafety')}</p>
               {frageSet ? (
@@ -1249,6 +1358,123 @@ function Backup () {
         </Modal>
       ) : null}
     </>
+  )
+}
+
+/* ================================================================== */
+/* Verschluesselung der Sicherungen                                   */
+/* ================================================================== */
+
+function VerschluesselungKarte ({ statusDaten, onUpdate }) {
+  const { toast } = useStatus()
+  const { t } = useI18n()
+  const enc = (statusDaten && statusDaten.encrypt) || {}
+  const hasPassword = !!enc.hasPassword
+  const [enabled, setEnabled] = useState(!!enc.enabled)
+  const [passwort, setPasswort] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [fehler, setFehler] = useState('')
+
+  useEffect(() => {
+    setEnabled(!!enc.enabled)
+  }, [enc.enabled, enc.hasPassword])
+
+  const speichern = async () => {
+    if (busy) return
+    const pw = passwort
+    if (pw && pw.length < 8) {
+      setFehler(t('backup.encTooShort'))
+      return
+    }
+    if (enabled && !hasPassword && !pw) {
+      setFehler(t('backup.encNeedPassword'))
+      return
+    }
+    setBusy(true)
+    setFehler('')
+    try {
+      const r = await api.backup.saveSettings({ encrypt: { enabled, password: pw } })
+      if (r && r.ok === false) throw new Error(r.fehler || r.error || '')
+      setPasswort('')
+      if (r && r.encrypt) onUpdate(r.encrypt)
+      toast(t('backup.encSaved'), 'ok')
+    } catch (e) {
+      const text = (e && e.message) || ''
+      setFehler(text)
+      toast(text, 'err')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const passwortLoeschen = async () => {
+    if (busy) return
+    if (!window.confirm(t('backup.encDeleteConfirm'))) return
+    setBusy(true)
+    setFehler('')
+    try {
+      const r = await api.backup.saveSettings({ encrypt: { enabled: false, loeschen: true } })
+      if (r && r.ok === false) throw new Error(r.fehler || r.error || '')
+      setPasswort('')
+      setEnabled(false)
+      onUpdate((r && r.encrypt) || { enabled: false, hasPassword: false })
+      toast(t('backup.encDeleteDone'), 'ok')
+    } catch (e) {
+      const text = (e && e.message) || ''
+      setFehler(text)
+      toast(text, 'err')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3>{t('backup.encTitle')}</h3>
+        <span className={`pill ${enc.enabled ? 'online' : 'offline'}`}>
+          {enc.enabled ? t('backup.encStatusOn') : t('backup.encStatusOff')}
+        </span>
+      </div>
+      <div className="card-body">
+        <p style={{ marginTop: 0 }}>{t('backup.encIntro')}</p>
+        <div className="warn-box" style={{ marginBottom: 10 }}>{t('backup.encWarn')}</div>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={e => setEnabled(e.target.checked)}
+            disabled={busy}
+          />
+          <span>{t('backup.encEnabled')}</span>
+        </label>
+        <div className="field" style={{ maxWidth: 360 }}>
+          <label>{t('backup.encPassword')}</label>
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={passwort}
+            onChange={e => setPasswort(e.target.value)}
+            placeholder={hasPassword ? t('backup.encPasswordKeep') : t('backup.encPasswordNew')}
+            disabled={busy}
+          />
+          <div className="hint">{t('backup.encPasswordHint')}</div>
+          <div className="hint">{hasPassword ? t('backup.encStored') : t('backup.encNoStored')}</div>
+        </div>
+        {fehler ? <div className="error-box" style={{ marginBottom: 8 }}>{fehler}</div> : null}
+        <div className="inline" style={{ flexWrap: 'wrap' }}>
+          <button className="btn primary" onClick={speichern} disabled={busy}>
+            {t('backup.encSave')}
+          </button>
+          {hasPassword ? (
+            <button className="btn danger" onClick={passwortLoeschen} disabled={busy}>
+              {t('backup.encDeleteStored')}
+            </button>
+          ) : null}
+        </div>
+        {hasPassword ? <div className="hint">{t('backup.encDeleteHint')}</div> : null}
+      </div>
+    </div>
   )
 }
 

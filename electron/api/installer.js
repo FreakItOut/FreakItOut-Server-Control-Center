@@ -3930,13 +3930,15 @@ function gemeinsameSpalten (zielSpalten, quellSpalten) {
  * Rollback wieder angestellt - nach einem fehlgeschlagenen Update soll der
  * Server genau in dem Zustand stehen wie davor: alte DB, laufende Prozesse.
  */
-async function datenbankRollback (stamp, p, my, liefWorld, liefAuth) {
+async function datenbankRollback (stamp, p, my, liefWorld, liefAuth, passwort) {
   protokoll(
     `Der Import ist fehlgeschlagen - rollen die Datenbank auf die Sicherung ${stamp} zurück ...`,
     'WARN'
   )
   try {
-    await require('./backup').restore({ stamp })
+    const patch = { stamp }
+    if (passwort !== undefined && passwort !== null && String(passwort) !== '') patch.passwort = String(passwort)
+    await require('./backup').restore(patch)
     protokoll('Datenbank wurde auf den Stand vor dem Update zurückgerollt.', 'WARN')
     require('./notify').melde('Update zurückgerollt', 'Der Datenbankimport schlug fehl - die Datenbank steht wieder auf dem Stand vor dem Update.')
   } catch (rueckFehler) {
@@ -4181,7 +4183,7 @@ async function update (input = {}) {
          * Zwischenstand zu lassen.
          */
         if (sicherungsStamp) {
-          await datenbankRollback(sicherungsStamp, p, my, liefWorld, liefAuth)
+          await datenbankRollback(sicherungsStamp, p, my, liefWorld, liefAuth, input && input.passwort)
         } else {
           protokoll('Es gibt keine Sicherung zum Zurückrollen (die Sicherung vor dem Update schlug bereits fehl).', 'ERROR')
         }

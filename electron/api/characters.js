@@ -1125,6 +1125,46 @@ async function quests ({ guid, sprache } = {}) {
   return antwort
 }
 
+/*
+ * Charakter auf ein anderes Konto umziehen. Nur offline: haengt der Charakter
+ * gerade am Worldserver, wuerde der beim Ausloggen das alte Konto
+ * zurueckschreiben. Zielkonto muss existieren und ein anderes sein.
+ */
+async function kontoWechseln ({ guid, account } = {}) {
+  const g = Number(guid)
+  if (!Number.isInteger(g) || g <= 0) throw new Error('Ungültige Charakter-GUID.')
+  const a = Number(account)
+  if (!Number.isInteger(a) || a <= 0) throw new Error('Ungültige Konto-ID.')
+
+  const c = await db.query('chars', 'SELECT guid, account, online, name FROM characters WHERE guid = ?', [g])
+  if (!Array.isArray(c) || !c.length) throw new Error('Charakter nicht gefunden.')
+  if (int(c[0].online) > 0) {
+    throw new Error('Charakter ist online und kann nicht umgezogen werden. Bitte erst ausloggen.')
+  }
+  if (int(c[0].account) === a) {
+    throw new Error('Der Charakter gehört bereits zu diesem Konto.')
+  }
+
+  const konto = await db.query('auth', 'SELECT id, username FROM account WHERE id = ?', [a])
+  if (!Array.isArray(konto) || !konto.length) throw new Error('Zielkonto nicht gefunden.')
+
+  /*
+   * Bedingtes UPDATE gegen das Zeitfenster zwischen Pruefung und Schreiben:
+   * loggt sich der Charakter genau dazwischen ein, trifft das UPDATE nicht.
+   */
+  const res = await db.execute('chars', 'UPDATE characters SET account = ? WHERE guid = ? AND online = 0', [a, g])
+  const geaendert = res && Number(res.affectedRows) === 1
+  if (!geaendert) {
+    const neu = await db.query('chars', 'SELECT guid, account, online, name FROM characters WHERE guid = ?', [g])
+    if (!Array.isArray(neu) || !neu.length) throw new Error('Charakter nicht gefunden.')
+    if (int(neu[0].online) > 0) {
+      throw new Error('Charakter ist online und kann nicht umgezogen werden. Bitte erst ausloggen.')
+    }
+    throw new Error('Der Kontowechsel konnte nicht gespeichert werden. Bitte erneut versuchen.')
+  }
+  return { ok: true, guid: g, account: a, username: konto[0].username }
+}
+
 module.exports = {
   listCharacters,
   countCharacters,
@@ -1139,7 +1179,8 @@ module.exports = {
   loeschplan,
   itemNamen,
   postfach,
-  quests
+  quests,
+  kontoWechseln
 }
 
 /*

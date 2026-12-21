@@ -8,6 +8,45 @@ All notable changes to FreakItOut Server Control Center are documented here. The
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
+### Added
+- Global read-only item inventory search by name or ID across inventory, mailbox, auction house and
+  guild bank, with locations and character links.
+- Character transfers to another account, restricted to offline characters and requiring confirmation.
+- Internal support notes on accounts and characters, also visible in ticket details but not in game;
+  note operations appear in the action log without their text.
+- Scheduled in-game announcements daily or weekly at a fixed minute, optionally only while players
+  are online, with test announcements and per-day deduplication; they run only while the panel is open.
+- Optional database-backup encryption using AES-256-GCM and scrypt (`.sql.gz.enc`/`.sql.enc`), with
+  DPAPI-protected password storage, password-based verification/restore and support for existing
+  unencrypted backups.
+- Optional panel lock with a 4–12 digit PIN, manual and inactivity locking, failed-attempt rate
+  limiting and fail-closed handling of a damaged lock file.
+
+### Changed
+- Character links in item-search results use `charGuid`.
+- Item localization falls back from the `ID` locale column to `entry`, then to the base item name.
+- Backup settings are written atomically.
+- The selected restore anchor remains in place when verification or restore fails.
+- Verification and restore accept a supplied password, including after the saved password changes.
+- The saved backup password can be deleted.
+
+### Security
+- Backups use AES-256-GCM with a scrypt-derived key; the GCM authentication tag is verified before
+  any SQL is passed to `mysql`.
+- The panel lock fails closed on a damaged lock file and rate-limits failed attempts.
+- `panel-lock.json` is written atomically and stores only a salt and scrypt hash, never a plain-text PIN.
+- Internal note text is not written to the audit/action log.
+
+### Known limitations
+- The EXE is unsigned.
+- The panel lock is only a local screen lock, and its failed-attempt counter exists only in the
+  current process; it does not replace a Windows user account.
+- Encrypted backups cannot be restored without their password.
+- Scheduled announcements run only while the panel is open.
+- Item search is read-only.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added

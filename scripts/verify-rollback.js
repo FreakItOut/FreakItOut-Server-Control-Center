@@ -77,7 +77,23 @@ async function main () {
   check(r3.ok === true, 'Rollback mit Server-Flags meldet Erfolg')
   check(startKinds.join(',') === 'db,world,auth', `Reihenfolge: ${startKinds.join(',')}`)
 
-  section('4. notify ruft trotzdem nichts kaputt (Electron-frei)')
+  section('4. Optionales Passwort wird an restore durchgereicht')
+  let passwortAufruf = null
+  backup.restore = async arg => {
+    passwortAufruf = arg
+    return { ok: true }
+  }
+  const rPw = await datenbankRollback('stamp-pw', p, my, false, false, 'altesPasswort')
+  check(rPw.ok === true, 'Rollback mit Passwort meldet Erfolg')
+  check(passwortAufruf && passwortAufruf.stamp === 'stamp-pw' && passwortAufruf.passwort === 'altesPasswort', 'Passwort wird an backup.restore weitergegeben')
+  backup.restore = async arg => {
+    passwortAufruf = arg
+    return { ok: true }
+  }
+  await datenbankRollback('stamp-ohne-pw', p, my, false, false)
+  check(passwortAufruf && !Object.prototype.hasOwnProperty.call(passwortAufruf, 'passwort'), 'ohne Passwort bleibt restore-Aufruf wie bisher')
+
+  section('5. notify ruft trotzdem nichts kaputt (Electron-frei)')
   // Das ist implizit abgedeckt: melde() schluckt fehlende Electron-Umgebung.
   check(true, 'Lauf ohne Exception beendet')
 

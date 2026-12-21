@@ -4,6 +4,7 @@ import { useStatus } from '../App'
 import { useI18n } from '../i18n'
 import { formatDate } from '../lib/constants'
 import Modal from '../components/Modal'
+import NotizenKarte from '../components/NotizenKarte'
 
 /*
  * Support-Tickets aus gm_ticket. Das Panel liest die Tabelle des Cores und
@@ -313,6 +314,29 @@ function Tickets () {
             </button>
             <div className="hint">{t('tickets.replyNote')}</div>
           </div>
+
+          {detail.playerGuid != null || (detail.character && detail.character.account != null) ? (
+            <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
+              {detail.playerGuid != null ? (
+                <NotizenKarte
+                  typ="character"
+                  bezug={detail.playerGuid}
+                  nurLesen
+                  kompakt
+                  titel={t('notizen.charTitle')}
+                />
+              ) : null}
+              {detail.character && detail.character.account != null ? (
+                <NotizenKarte
+                  typ="account"
+                  bezug={detail.character.account}
+                  nurLesen
+                  kompakt
+                  titel={t('notizen.accountTitle')}
+                />
+              ) : null}
+            </div>
+          ) : null}
         </Modal>
       ) : null}
     </div>

@@ -45,6 +45,8 @@ frische geführte Installation startet immer aus dem offiziellen Repository.
   automatischer Rücksprung, wenn der Datenbankimport fehlschlägt.
 - Nächtliche Wartung nach Plan, Weltserver-Neustarts mit Ansage im Spiel, Datenbank-Wartung
   (`ANALYZE`/`OPTIMIZE`) und `CHECK TABLE`-Bericht.
+- Geplante Ansagen im Spiel täglich oder wöchentlich zu fester Minute, optional nur bei Spielern
+  online, mit Testansage und Dedupe pro Tag; Zeitpläne laufen nur bei geöffnetem Panel.
 - Modulinstallation per Git-URL oder Kurzform `owner/repo`, inklusive Vorabprüfung, optionalem
   SQL-Import, Konfigurationserzeugung und Übergabe an den Bau.
 
@@ -71,12 +73,21 @@ frische geführte Installation startet immer aus dem offiziellen Repository.
 - Bans mit Suche, Ablauf-Bereinigung und optionalem täglichem Aufräumen.
 - Support-Tickets aus `gm_ticket`: Kommentare, Antworten, Zuweisung, Abschließen und Wiederöffnen,
   mit Ticket-Benachrichtigungen und Sidebar-Badge für neue Ticket-IDs (60-s-Wächter).
+- Globale, rein lesende Item-Bestandssuche per Name oder ID über Inventar, Postfach, Auktionshaus
+  und Gildenbank, mit Fundorten und Links zum besitzenden Charakter, sofern vorhanden.
+- Charakter-Umzug auf ein anderes Konto nur bei offline befindlichem Charakter und nach Bestätigung.
+- Interne Support-Notizen an Konto und Charakter, auch im Ticketdetail sichtbar, aber nicht im Spiel;
+  Notizaktionen werden ohne Notiztext im Aktionsprotokoll vermerkt.
 - Kontosicherheit: GM-Konten, gesperrte Konten, Fehlanmeldungen, geteilte IPs und Inaktivität.
 
 ### Daten und Konfiguration
 - Komprimierte Datenbanksicherungen mit Aufbewahrung, Prüfung in Wegwerf-Datenbanken,
   Restore-Vorschau mit Zeilenvergleich und optionalem zweitem Sicherungsziel auf anderer Platte
   oder NAS.
+- Optionale Verschlüsselung der Sicherungen mit AES-256-GCM und scrypt-Passwort
+  (`.sql.gz.enc`/`.sql.enc`). Das gespeicherte Passwort ist per Windows DPAPI geschützt und kann
+  gelöscht werden; Verifizierung und Rückholung akzeptieren ein Passwort auch nach einer Änderung.
+  Vorhandene unverschlüsselte Sicherungen bleiben lesbar.
 - Datenbank-Konsole nur lesend (`SELECT`, `SHOW`, `EXPLAIN`, `DESCRIBE`, `WITH`), CSV-Export und
   Verlauf.
 - Modul-Konfiguration für `<configs>/modules/*.conf` mit Änderungsvorschau und versionierten
@@ -93,6 +104,10 @@ frische geführte Installation startet immer aus dem offiziellen Repository.
 - Gesundheitscheck, Plattenplatz-Aufstellung, Aufräumhilfen und Diagnose-Export.
 - Panel-Update-Prüfung gegen das neueste GitHub-Release (Dashboard-Banner und Einstellungen-Karte,
   Release-Notizen, „Release öffnen“ und manueller Check).
+- Optionale Panel-Sperre per PIN (4–12 Ziffern), manuelles Sperren, Auto-Lock nach Inaktivität,
+  Rate-Limit nach Fehlversuchen und Fail-closed bei beschädigter Sperrdatei. Der scrypt-Hash liegt
+  separat in `panel-lock.json`, nicht in `config.json` oder Exporten. Diese lokale Bildschirmsperre
+  ersetzt kein Windows-Benutzerkonto.
 
 ## Download
 
@@ -141,7 +156,7 @@ npm run pruefe     # alle statischen Prüfungen und gemockten Integrationstests
 ```
 
 Das portable Paket liegt danach als
-`release/FreakItOut Server Control Center 1.1.0.exe` vor.
+`release/FreakItOut Server Control Center 1.2.0.exe` vor.
 
 ## Konfiguration und Sicherheit
 
@@ -153,6 +168,13 @@ Das portable Paket liegt danach als
   Konfigurations-Export lässt Geheimnisse standardmäßig weg (optional mit Klartext, mit
   Import-Prüfung).
 - Die App beschränkt die Rechte der `config.json` auf den aktuellen Windows-Benutzer.
+- `panel-lock.json` enthält nur Salt und scrypt-Hash, niemals die Klartext-PIN. Die Datei ist von
+  `config.json` und Konfigurations-Exporten getrennt; das Rate-Limit für Fehlversuche gilt pro
+  App-Prozess.
+- Das optionale Backup-Passwort wird per DPAPI geschützt gespeichert. Es muss sicher aufbewahrt
+  werden: Ohne Passwort lassen sich verschlüsselte Sicherungen nicht wiederherstellen.
+  Verschlüsselte und unverschlüsselte Sicherungen können gemischt vorliegen; ältere
+  unverschlüsselte Sicherungen bleiben ohne Passwort nutzbar.
 - Ein eigenes MySQL-Konto und einen eigenen SOAP-Zugang verwenden; keine Passwörter anderer Dienste
   wiederverwenden.
 - Die SQL-Konsole ist absichtlich nur lesend. Schreibende Eingriffe bleiben ausdrückliche Aktionen

@@ -291,6 +291,8 @@ if (!hatEinzelsperre) {
     // Klartext-Geheimnisse der bestehenden Konfiguration einmalig
     // verschluesseln (DPAPI ueber Electron safeStorage).
     try { store.migrateSecrets() } catch (_) {}
+    // Panel-Sperre (panel-lock.json neben der config.json) initialisieren
+    require('./api/panelsperre').init(store)
     // Sitzungsprotokoll erst NACH initAuto/migrateSecrets starten - init()
     // liest den Store sofort (offene Sitzungen abschliessen) und wuerde
     // sonst den falschen Pfad cachen.
